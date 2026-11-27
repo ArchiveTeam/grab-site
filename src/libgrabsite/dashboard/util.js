@@ -62,3 +62,12 @@ export const copyText = async (text) => {
 	document.execCommand("copy");
 	scratch.remove();
 };
+
+/**
+ * Parse a query-string count such as ?historyLines=500. Returns fallback unless the text
+ * is a whole number of at least 1, so NaN cannot reach the code that trims history.
+ */
+export const parseCount = (text, fallback) => {
+	const n = Number(text);
+	return Number.isInteger(n) && n >= 1 ? n : fallback;
+};

@@ -1,8 +1,8 @@
 import { ContextMenu } from "./context-menu.js";
-import { BatchingQueue, Decayer } from "./queue.js";
+import { BatchingQueue, Decayer, forEachJsonMessage } from "./queue.js";
 import { JobsRenderer, URL_LINK_SELECTOR } from "./renderer.js";
 import { THEMES, readStoredTheme, writeStoredTheme } from "./theme.js";
-import { $, el } from "./util.js";
+import { $, el, parseCount } from "./util.js";
 
 class Dashboard {
 	#host;
@@ -19,7 +19,8 @@ class Dashboard {
 	constructor() {
 		const args = new URLSearchParams(location.search);
 		const arg = (name, fallback, parse) => (args.get(name) ? parse(args.get(name)) : fallback);
-		const historyLines = arg("historyLines", navigator.userAgent.includes("Mobi") ? 250 : 1000, Number);
+		const defaultHistoryLines = navigator.userAgent.includes("Mobi") ? 250 : 1000;
+		const historyLines = arg("historyLines", defaultHistoryLines, (v) => parseCount(v, defaultHistoryLines));
 		const showNicks = arg("showNicks", false, (v) => Boolean(Number(v)));
 		const contextMenu = arg("contextMenu", true, (v) => Boolean(Number(v)));
 		const moreDom = arg("moreDom", false, (v) => Boolean(Number(v)));
@@ -46,11 +47,10 @@ class Dashboard {
 			moreDom,
 			menu: this.#menu,
 		});
-		this.#queue = new BatchingQueue((items) => {
-			for (const raw of items) {
-				this.#handleMessage(JSON.parse(raw));
-			}
-		}, this.#batchTimeWhenVisible);
+		this.#queue = new BatchingQueue(
+			(items) => forEachJsonMessage(items, (message) => this.#handleMessage(message)),
+			this.#batchTimeWhenVisible,
+		);
 
 		this.#applyTheme();
 		this.#bindEvents(contextMenu);

@@ -21,7 +21,10 @@ from wpull.url import URLInfo
 from libgrabsite import wpull_tweaks, dashboard_client, parse_ports
 import libgrabsite
 
-logger = logging.getLogger(__name__)
+# Named under "libgrabsite" explicitly: wpull loads this file as a plugin script, so
+# __name__ would be just "wpull_hooks", and the console handlers set up by
+# configure_logging() (on the "libgrabsite" logger) would miss the crawl's progress lines.
+logger = logging.getLogger("libgrabsite.wpull_hooks")
 
 
 def working_dir():
@@ -154,7 +157,9 @@ def compile_combined_regexp(patterns):
 
 
 def include_ignore_line(line):
-    return line and not line.startswith("#")
+    """True for a pattern line: not blank, and not a comment even when indented."""
+    stripped = line.strip()
+    return bool(stripped) and not stripped.startswith("#")
 
 
 ignore_sets_path = libgrabsite.IGNORE_SETS_DIR
@@ -369,6 +374,9 @@ class GrabSitePlugin(WpullPlugin):
     # (or failed). Nothing is ignored until the ignore files load.
     combined_ignore_regexp = CombinedRegexp([])
     compiled_ignores = []
+    _ws_dropping = False
+    _scrapers_removed = False
+    _scrape_restore_warned = False
 
     def activate(self):
         wpull_tweaks.activate(self.app_session)
@@ -383,12 +391,16 @@ class GrabSitePlugin(WpullPlugin):
         self.setup_watchers()
         self.all_start_urls = set(read_start_urls())
         self.all_start_netlocs = start_netlocs(self.all_start_urls)
-        self.skipped_videos = open(cf("skipped_videos"), "w", encoding="utf-8")
-        self.skipped_max_content_length = open(
-            cf("skipped_max_content_length"), "w", encoding="utf-8"
-        )
+        self.open_skip_logs()
         self.update_ignores()
         super().activate()
+
+    def open_skip_logs(self):
+        # Append, so a resumed crawl keeps the entries the interrupted run wrote.
+        self.skipped_videos = open(cf("skipped_videos"), "a", encoding="utf-8")
+        self.skipped_max_content_length = open(
+            cf("skipped_max_content_length"), "a", encoding="utf-8"
+        )
 
     def enable_stdio_capture(self):
         self.real_stdout_write = sys.stdout.buffer.write
@@ -444,7 +456,15 @@ class GrabSitePlugin(WpullPlugin):
         try:
             self.ws_queue.put_nowait(obj)
         except asyncio.QueueFull:
-            pass
+            # The dashboard is slower than the crawl. Say so once, and set the flag
+            # before logging: the log line is written to stderr, which comes back here.
+            if not self._ws_dropping:
+                self._ws_dropping = True
+                logger.warning(
+                    "Dashboard queue is full; dropping events until it has room"
+                )
+            return
+        self._ws_dropping = False
 
     def stdout_write_both(self, message):
         assert isinstance(message, bytes), message
@@ -505,6 +525,9 @@ class GrabSitePlugin(WpullPlugin):
         self.ws_queue = asyncio.Queue(maxsize=250)
 
         ws_host = os.environ.get("GRAB_SITE_HOST", "127.0.0.1")
+        # An IPv6 address must be bracketed in a URL: ws://[::1]:29000.
+        if ":" in ws_host and not ws_host.startswith("["):
+            ws_host = f"[{ws_host}]"
         # GRAB_SITE_PORT may list several ports for gs-server; connect to the first.
         ws_port = parse_ports()[0]
         ws_url = f"ws://{ws_host}:{ws_port}"
@@ -600,13 +623,24 @@ class GrabSitePlugin(WpullPlugin):
     @swallow_exception
     def update_scrape(self):
         scrape = path_exists_with_cache(self.scrape_path)
+        if scrape and self._scrapers_removed:
+            # The scrapers were emptied when scraping was turned off, and cannot be
+            # rebuilt here, so scraping stays off.
+            if not self._scrape_restore_warned:
+                self._scrape_restore_warned = True
+                logger.warning(
+                    "Scraping cannot be turned back on once it is off; "
+                    "start a new crawl to scrape for new URLs"
+                )
+            scrape = False
         if scrape != self.job_data.get("scrape"):
             logger.info("Scraping for new URLs is %s", "on" if scrape else "off")
         self.job_data["scrape"] = scrape
-        if not scrape:
+        if not scrape and not self._scrapers_removed:
             # Empty the list of scrapers, which will stop scraping for new URLs
             # but still keep going through what is already in the queue.
             self.app_session.factory["DemuxDocumentScraper"]._document_scrapers = []
+            self._scrapers_removed = True
 
     def update_ignores(self):
         # Check both (no short-circuit) so each records its pending mtime.

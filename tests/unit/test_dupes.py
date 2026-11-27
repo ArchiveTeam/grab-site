@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 from tests.unit import _stubs  # noqa: F401
 from libgrabsite.dupes import DupesInMemory
@@ -78,3 +79,13 @@ class DupesOnDiskTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DupesOnDiskCloseTests(unittest.TestCase):
+    def test_close_closes_the_lmdb_environment(self):
+        from libgrabsite.dupes import DupesOnDisk
+
+        db = DupesOnDisk.__new__(DupesOnDisk)
+        db._env = mock.Mock()
+        db.close()
+        db._env.close.assert_called_once_with()

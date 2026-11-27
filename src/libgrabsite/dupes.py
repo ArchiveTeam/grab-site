@@ -9,6 +9,8 @@ logger = logging.getLogger(__name__)
 
 
 class DupesOnDisk:
+    _closed = False
+
     def __init__(self, filename):
         import lmdb
 
@@ -50,6 +52,12 @@ class DupesOnDisk:
                 break
         if last_error is not None:
             raise last_error
+
+    def close(self):
+        """Close the LMDB environment. Calling it again does nothing."""
+        if not self._closed:
+            self._closed = True
+            self._env.close()
 
     def get_old_url(self, digest):
         with self._env.begin() as txn:

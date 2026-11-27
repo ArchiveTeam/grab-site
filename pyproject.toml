@@ -25,6 +25,9 @@ dependencies = [
   "autobahn>=26.11.2",
   "google-re2>=1.1.20251105",
   "websockets>=17.4",
+  # Imported directly (main.py patches dns.inet, server.py calls txaio), not only via wpull and autobahn.
+  "dnspython>=2.9.2",
+  "txaio>=26.6.1",
 ]
 
 [project.scripts]

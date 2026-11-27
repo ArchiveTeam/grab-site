@@ -161,3 +161,40 @@ describe("started_at that the dashboard cannot display", () => {
     assert.doesNotThrow(() => addJob(renderer, job("good", "https://good/", 5)));
   });
 });
+
+describe("finished crawls", () => {
+  // The "N crawls" count is the crawls that have not reported an exit line.
+  function renderWithCount() {
+    const numCrawls = makeEl("span");
+    const renderer = new JobsRenderer({
+      container: makeEl("div"),
+      filterBox: makeEl("input"),
+      numCrawls,
+      historyLines: 1000,
+      showNicks: false,
+      moreDom: false,
+      menu: { isOpen: false, afterClose() {} },
+    });
+    return { renderer, numCrawls };
+  }
+
+  function sendLine(renderer, ident, message) {
+    renderer.handleData({
+      type: "stdout",
+      job_data: job(ident, `https://${ident.toLowerCase()}/`, 1),
+      message,
+    });
+  }
+
+  // wpull's exit codes: 0 success, 1 generic, 2 parser error, 3-8 I/O, network, SSL,
+  // authentication, protocol and server errors. Every one of them ends the crawl.
+  for (const code of [0, 1, 2, 3, 4, 5, 6, 7, 8]) {
+    test(`a crawl that exits with code ${code} is no longer counted as active`, () => {
+      const { renderer, numCrawls } = renderWithCount();
+      addJob(renderer, job("A", "https://a/", 1));
+      assert.equal(numCrawls.textContent, "1 crawl");
+      sendLine(renderer, "A", `Finished grab A https://a/ with exit code ${code}`);
+      assert.equal(numCrawls.textContent, "0 crawls");
+    });
+  }
+});

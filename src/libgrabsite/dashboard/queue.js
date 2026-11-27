@@ -57,3 +57,18 @@ export class Decayer {
 		return this.#current;
 	}
 }
+
+/**
+ * Hand each raw JSON message in items to handle. A message that is not JSON, or that
+ * handle throws on, is reported and skipped, so one bad message cannot drop the rest
+ * of its batch.
+ */
+export function forEachJsonMessage(items, handle, report = console.error) {
+	for (const raw of items) {
+		try {
+			handle(JSON.parse(raw));
+		} catch (err) {
+			report("Skipping a dashboard message that could not be handled:", err);
+		}
+	}
+}

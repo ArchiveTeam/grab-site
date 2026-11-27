@@ -5,6 +5,7 @@ import contextlib
 import io
 import os
 import re
+import shlex
 import tempfile
 import unittest.mock
 
@@ -689,6 +690,75 @@ class WarcJournalTests(unittest.TestCase):
             WARCRecorder(prefix, params)
         self.recover()
         WARCRecorder(prefix, params)
+
+
+class FreshDirTests(unittest.TestCase):
+    """A new crawl must not crash on an existing DIR, nor overwrite a crawl's files in it."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = os.path.join(self._tmp.name, "crawl")
+
+    def test_existing_empty_dir_is_accepted(self):
+        os.mkdir(self.dir)
+        _out, code = run_main(
+            start_url=("http://a.test/",), dir=self.dir, which_wpull_command=True
+        )
+        self.assertIsNone(code)
+
+    def test_existing_dir_with_files_is_a_clean_error(self):
+        os.mkdir(self.dir)
+        with open(os.path.join(self.dir, "id"), "w") as f:
+            f.write("old-crawl")
+        _out, code = run_main(
+            start_url=("http://a.test/",), dir=self.dir, which_wpull_command=True
+        )
+        self.assertEqual(code, 1)
+        with open(os.path.join(self.dir, "id")) as f:
+            self.assertEqual(f.read(), "old-crawl")
+
+
+class FinishedWarcDirTests(unittest.TestCase):
+    """--finished-warc-dir is passed to wpull, which runs in DIR/temp, so it must be absolute."""
+
+    def test_relative_path_becomes_absolute(self):
+        with tempfile.TemporaryDirectory() as d:
+            out, code = run_main(
+                start_url=("http://a.test/",),
+                dir=os.path.join(d, "crawl"),
+                finished_warc_dir="archive",
+                which_wpull_command=True,
+            )
+        self.assertIsNone(code)
+        self.assertIn("--warc-move " + shlex.quote(os.path.abspath("archive")), out)
+
+
+class PermanentErrorCodesTests(unittest.TestCase):
+    """A bad --permanent-error-status-codes is rejected before DIR is created."""
+
+    def test_bad_values_are_rejected_before_dir_is_created(self):
+        for value in ("abc", "99", "600", "404,"):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as d:
+                dir = os.path.join(d, "crawl")
+                _out, code = run_main(
+                    start_url=("http://a.test/",),
+                    dir=dir,
+                    permanent_error_status_codes=value,
+                    which_wpull_command=True,
+                )
+                self.assertEqual(code, 1)
+                self.assertFalse(os.path.exists(dir))
+
+    def test_valid_list_is_accepted(self):
+        with tempfile.TemporaryDirectory() as d:
+            _out, code = run_main(
+                start_url=("http://a.test/",),
+                dir=os.path.join(d, "crawl"),
+                permanent_error_status_codes="404,410",
+                which_wpull_command=True,
+            )
+        self.assertIsNone(code)
 
 
 if __name__ == "__main__":

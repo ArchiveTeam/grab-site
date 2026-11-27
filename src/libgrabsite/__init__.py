@@ -16,12 +16,17 @@ def parse_ports(value=None):
         if not part.strip():
             continue
         try:
-            ports.append(int(part))
+            port = int(part)
         except ValueError:
             raise ValueError(
                 f"GRAB_SITE_PORT={value!r} is not a port number or a "
                 "comma-separated list of port numbers"
             ) from None
+        if not 1 <= port <= 65535:
+            raise ValueError(
+                f"GRAB_SITE_PORT={value!r} has port {port}, which is not between 1 and 65535"
+            )
+        ports.append(port)
     if not ports:
         raise ValueError(f"No ports in GRAB_SITE_PORT={value!r}")
     return ports

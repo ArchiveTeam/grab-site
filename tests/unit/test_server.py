@@ -1,4 +1,6 @@
 import json
+import os
+import socket
 import unittest
 from unittest import mock
 
@@ -305,6 +307,35 @@ class MessageSizeLimitTests(unittest.TestCase):
     def test_cap_is_positive_and_a_few_megabytes(self):
         self.assertGreater(server.MAX_MESSAGE_BYTES, 0)
         self.assertLessEqual(server.MAX_MESSAGE_BYTES, 16 * 1024 * 1024)
+
+
+class BindFailureTests(unittest.TestCase):
+    """A port that cannot be bound ends gs-server with a message, not a traceback."""
+
+    def setUp(self):
+        self.busy = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.addCleanup(self.busy.close)
+        self.busy.bind(("127.0.0.1", 0))
+        self.busy.listen(1)
+        self.busy_port = self.busy.getsockname()[1]
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.free_port = probe.getsockname()[1]
+
+    def run_server(self, ports):
+        env = {"GRAB_SITE_PORT": ports, "GRAB_SITE_INTERFACE": "127.0.0.1"}
+        with mock.patch.dict(os.environ, env):
+            with self.assertRaises(SystemExit) as cm:
+                server.main()
+        return cm.exception.code
+
+    def test_busy_port_exits_with_status_1(self):
+        self.assertEqual(self.run_server(str(self.busy_port)), 1)
+
+    def test_ports_bound_before_the_failure_are_released(self):
+        self.assertEqual(self.run_server(f"{self.free_port},{self.busy_port}"), 1)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as again:
+            again.bind(("127.0.0.1", self.free_port))  # raises if still held
 
 
 if __name__ == "__main__":

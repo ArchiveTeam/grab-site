@@ -42,7 +42,8 @@ def get_body(url):
         with open(fname, "rb") as f:
             return f.read()
     returncode = subprocess.call(
-        ["wget", "--content-on-error", "-U", UA, url, "-O", fname]
+        # "--" ends the options, so a URL is never read as one.
+        ["wget", "--content-on-error", "-U", UA, "-O", fname, "--", url]
     )
     if returncode not in WGET_KEEP_EXIT_CODES or not os.path.exists(fname):
         # Don't cache a failed download, or the next call would reuse it forever.

@@ -245,9 +245,19 @@ def main():
     # Loopback by default: the dashboard has no authentication, so anyone who
     # can reach the port could inject events. Set GRAB_SITE_INTERFACE to expose it.
     interface = os.environ.get("GRAB_SITE_INTERFACE", "127.0.0.1")
+    servers = []
     for port in ports:
-        coro = loop.create_server(factory, interface, port)
-        loop.run_until_complete(coro)
+        try:
+            servers.append(
+                loop.run_until_complete(loop.create_server(factory, interface, port))
+            )
+        except OSError as e:
+            logger.error("Cannot listen on %s:%s: %s", interface, port, e)
+            # Release the ports already bound, so a failed start leaves nothing behind.
+            for server_obj in servers:
+                server_obj.close()
+                loop.run_until_complete(server_obj.wait_closed())
+            sys.exit(1)
         logger.info("grab-site server listening on %s:%s", interface, port)
 
     loop.run_forever()

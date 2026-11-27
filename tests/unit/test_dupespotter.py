@@ -155,3 +155,28 @@ class GetBodyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WgetArgumentTests(unittest.TestCase):
+    """The URL must follow an end-of-options marker so wget never reads it as an option."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        patcher = mock.patch.object(dupespotter, "cache_dir", self._tmp.name)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.url = "http://a.test/page"
+
+    def test_url_comes_after_an_end_of_options_marker(self):
+        seen = {}
+
+        def run(argv, *args, **kwargs):
+            seen["argv"] = list(argv)
+            with open(argv[argv.index("-O") + 1], "wb") as f:
+                f.write(b"ok")
+            return 0
+
+        with mock.patch.object(dupespotter.subprocess, "call", side_effect=run):
+            dupespotter.get_body(self.url)
+        self.assertEqual(seen["argv"][-2:], ["--", self.url])

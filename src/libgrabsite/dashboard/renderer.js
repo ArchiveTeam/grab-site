@@ -2,7 +2,12 @@ import { JobsTracker } from "./jobs.js";
 import { el, formatInt, formatTenths, hasText, link, regExpEscape, safeHref, tryRegExp } from "./util.js";
 
 const FATAL_LINE_RE = /^Finished grab \S+ \S+ with exit code |^CRITICAL (Sorry|Please report)|^ERROR Fatal exception|No space left on device|^Fatal Python error:|^(Thread|Current thread) 0x/;
-const FINISHED_LINE_RE = /^Finished grab \S+ \S+ with exit code ([0-13-8])$/;
+// The line wpull logs when a crawl ends. Every exit code ends the crawl.
+const EXIT_LINE_RE = /^Finished grab \S+ \S+ with exit code (\d+)$/;
+// Exit codes shown as a normal finish: 0 success, 1 generic error, and 3-8 (I/O, network,
+// SSL, authentication, protocol and server errors) from wpull's ExitStatus. Code 2 is a
+// parser error and is shown as fatal.
+const NORMAL_EXIT_CODES = new Set(["0", "1", "3", "4", "5", "6", "7", "8"]);
 export const URL_LINK_SELECTOR = ".line-normal, .line-error, .line-warning, .line-redirect, .log-url";
 // Where j/k left off: a job ident, HIDDEN after "hide all", or null to follow the filter.
 const HIDDEN = Symbol("hidden");
@@ -62,7 +67,6 @@ export class JobsRenderer {
 	handleData(data) {
 		const job = data.job_data;
 		const added = this.#jobs.add(job);
-		this.#updateCrawlCount();
 		if (added) {
 			this.#createLogContainer(job);
 		}
@@ -86,6 +90,7 @@ export class JobsRenderer {
 
 		this.#updateStats(job, info);
 		this.#updateLineCounts(info, job.ident, linesRendered);
+		this.#updateCrawlCount();
 	}
 
 	applyFilter() {
@@ -339,9 +344,16 @@ export class JobsRenderer {
 			info.logSegment.append(el("div", { className: "line line-stdout" }, line));
 			rendered += 1;
 
-			if (FINISHED_LINE_RE.test(line)) {
-				info.jobInfo.classList.add("job-info-done");
+			const exitMatch = EXIT_LINE_RE.exec(line);
+			if (exitMatch) {
+				// Every exit code ends the crawl, so the job leaves the active count.
 				this.#jobs.markFinished(ident);
+				if (NORMAL_EXIT_CODES.has(exitMatch[1])) {
+					info.jobInfo.classList.add("job-info-done");
+				} else {
+					info.jobInfo.classList.add("job-info-fatal");
+					this.#jobs.markFatal(ident);
+				}
 			} else if (FATAL_LINE_RE.test(line)) {
 				info.jobInfo.classList.add("job-info-fatal");
 				this.#jobs.markFatal(ident);

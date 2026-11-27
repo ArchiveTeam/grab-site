@@ -256,6 +256,37 @@ def recover_warc_journals(working_dir, warc_name):
     return changed
 
 
+def check_new_dir(working_dir):
+    """Exit unless working_dir is absent or an empty directory, so a new crawl can use it.
+
+    An existing crawl's files must not be overwritten, and makedirs would crash on it.
+    """
+    if not os.path.lexists(working_dir):
+        return
+    if os.path.isdir(working_dir) and not os.listdir(working_dir):
+        return
+    logger.error(
+        "%s already exists and is not an empty directory; use --resume to continue "
+        "a crawl there, or choose another --dir",
+        working_dir,
+    )
+    sys.exit(1)
+
+
+def parse_status_codes(value):
+    """Parse a comma-separated list of HTTP status codes such as "404,410", each 100-599."""
+    codes = []
+    for part in value.split(","):
+        text = part.strip()
+        if not re.fullmatch(r"[0-9]{3}", text) or not 100 <= int(text) <= 599:
+            raise ValueError(
+                f"--permanent-error-status-codes {value!r} must be a comma-separated "
+                "list of HTTP status codes such as 404,410"
+            )
+        codes.append(int(text))
+    return codes
+
+
 def write_control_files(
     working_dir,
     input_file,
@@ -476,7 +507,8 @@ def _find_wpull():
     default=None,
     type=str,
     metavar="DIR",
-    help="Put control files, temporary files, and unfinished WARCs in DIR "
+    help="Put control files, temporary files, and unfinished WARCs in DIR, which "
+    "must not exist yet or must be empty; use --resume to continue a crawl in it "
     "(default: a directory name based on the URL, date, and first 8 "
     "characters of the id).",
 )
@@ -571,6 +603,7 @@ def main(
     # leave a half-made DIR behind.
     try:
         libgrabsite.parse_ports()
+        permanent_error_codes = parse_status_codes(permanent_error_status_codes)
     except ValueError as e:
         logger.error("%s", e)
         sys.exit(1)
@@ -716,7 +749,8 @@ def main(
         args += ["--debug-manhole"]
 
     if finished_warc_dir is not None:
-        args += ["--warc-move", finished_warc_dir]
+        # wpull runs in DIR/temp, so a relative path would land inside temp/.
+        args += ["--warc-move", os.path.abspath(finished_warc_dir)]
 
     if sitemaps:
         args += ["--sitemaps"]
@@ -793,8 +827,9 @@ def main(
             pass
         logger.info("Resuming crawl in %s", working_dir)
     else:
-        os.makedirs(working_dir)
-        os.makedirs(temp_dir)
+        check_new_dir(working_dir)
+        os.makedirs(working_dir, exist_ok=True)
+        os.makedirs(temp_dir, exist_ok=True)
         write_control_files(
             working_dir,
             input_file,
@@ -843,9 +878,7 @@ def main(
     # https://github.com/chfoo/wpull/issues/143
     from wpull.processor.web import WebProcessor
 
-    WebProcessor.NO_DOCUMENT_STATUS_CODES = tuple(
-        int(code) for code in permanent_error_status_codes.split(",")
-    )
+    WebProcessor.NO_DOCUMENT_STATUS_CODES = tuple(permanent_error_codes)
 
     import wpull.application.main
 

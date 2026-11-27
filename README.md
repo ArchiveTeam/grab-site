@@ -400,7 +400,8 @@ Options can come before or after the URL.
 
 *	`--id=ID`: Use id `ID` for the crawl instead of a random 128-bit id. This must be unique for every crawl.
 
-*	`--dir=DIR`: Put control files, temporary files, and unfinished WARCs in `DIR`
+*	`--dir=DIR`: Put control files, temporary files, and unfinished WARCs in `DIR`,
+	which must not exist yet or must be empty; use `--resume` to continue a crawl in it
 	(default: a directory name based on the URL, date, and first 8 characters of the id).
 
 *	`--resume`: resume an interrupted crawl in the existing directory given by

@@ -1,3 +1,4 @@
+import atexit
 import os
 import hashlib
 import functools
@@ -72,6 +73,7 @@ def activate(app_session):
             os.environ["GRAB_SITE_WORKING_DIR"], "dupes_db"
         )
         dupes_db = DupesOnDisk(dupes_db_location)
+        atexit.register(dupes_db.close)
         app_session.factory.class_map["ProcessingRule"] = functools.partial(
             DupeSpottingProcessingRule, dupes_db=dupes_db
         )

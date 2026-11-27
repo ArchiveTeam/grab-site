@@ -1,4 +1,6 @@
 import collections
+import os
+import tempfile
 import re
 import types
 import unittest
@@ -1014,6 +1016,123 @@ class ForcefulStopTests(unittest.TestCase):
         wh.GrabSitePlugin.forceful_stop_callback(plugin)
         plugin.graceful_stop_callback.assert_called_once_with()
         plugin.loop.stop.assert_not_called()
+
+
+class IgnoreLineCommentTests(unittest.TestCase):
+    """Indented comments and whitespace-only lines are not patterns."""
+
+    def test_indented_comment_is_not_a_pattern(self):
+        self.assertFalse(wh.include_ignore_line("    # note"))
+
+    def test_whitespace_only_line_is_not_a_pattern(self):
+        self.assertFalse(wh.include_ignore_line("   "))
+
+    def test_indented_pattern_is_still_a_pattern(self):
+        self.assertTrue(wh.include_ignore_line("  \\.jpg$"))
+
+
+class PutWsQueueDropTests(unittest.TestCase):
+    """When the dashboard queue is full, the drop is logged once, not silently."""
+
+    def make_plugin(self, maxsize):
+        import asyncio
+
+        p = wh.GrabSitePlugin.__new__(wh.GrabSitePlugin)
+        p.job_data = {}
+        p.ws_queue = asyncio.Queue(maxsize=maxsize)
+        return p
+
+    def test_drop_is_logged_once_until_the_queue_drains(self):
+        p = self.make_plugin(maxsize=1)
+        with self.assertLogs("libgrabsite.wpull_hooks", level="WARNING") as logs:
+            p.put_ws_queue({"type": "a"})
+            p.put_ws_queue({"type": "b"})  # dropped
+            p.put_ws_queue({"type": "c"})  # dropped again, not logged again
+        self.assertEqual(len(logs.records), 1)
+
+    def test_drop_is_logged_again_after_the_queue_drains(self):
+        p = self.make_plugin(maxsize=1)
+        p.put_ws_queue({"type": "a"})
+        p.put_ws_queue({"type": "b"})  # dropped
+        p.ws_queue.get_nowait()
+        p.put_ws_queue({"type": "d"})  # accepted: the queue has room again
+        with self.assertLogs("libgrabsite.wpull_hooks", level="WARNING"):
+            p.put_ws_queue({"type": "e"})  # dropped again
+
+
+class SkipLogAppendTests(unittest.TestCase):
+    """The skipped-item logs keep the entries an interrupted run wrote."""
+
+    def test_entries_from_before_a_resume_are_kept(self):
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch.dict(os.environ, {"GRAB_SITE_WORKING_DIR": d}),
+        ):
+            with open(os.path.join(d, "skipped_videos"), "w") as f:
+                f.write("http://a.test/old.mp4\n")
+            p = wh.GrabSitePlugin.__new__(wh.GrabSitePlugin)
+            p.open_skip_logs()
+            p.skipped_videos.write("http://a.test/new.mp4\n")
+            p.skipped_videos.close()
+            p.skipped_max_content_length.close()
+            with open(os.path.join(d, "skipped_videos")) as f:
+                self.assertEqual(
+                    f.read(), "http://a.test/old.mp4\nhttp://a.test/new.mp4\n"
+                )
+
+
+class ScrapeToggleTests(unittest.TestCase):
+    """Once scraping is turned off it cannot come back, so turning it on must not say it did."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        patcher = mock.patch.dict(os.environ, {"GRAB_SITE_WORKING_DIR": self._tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.scrape_path = os.path.join(self._tmp.name, "scrape")
+        open(self.scrape_path, "w").close()
+        self.scraper = types.SimpleNamespace(_document_scrapers=["scraper"])
+        self.plugin = wh.GrabSitePlugin.__new__(wh.GrabSitePlugin)
+        self.plugin.job_data = {"scrape": True}
+        self.plugin.app_session = types.SimpleNamespace(
+            factory={"DemuxDocumentScraper": self.scraper}
+        )
+        self.addCleanup(wh.clear_file_caches)
+
+    def update(self):
+        wh.clear_file_caches()
+        self.plugin.update_scrape()
+
+    def test_turning_scraping_back_on_stays_off_and_says_so(self):
+        self.update()
+        os.remove(self.scrape_path)
+        self.update()
+        self.assertEqual(self.scraper._document_scrapers, [])
+        open(self.scrape_path, "w").close()
+        with self.assertLogs("libgrabsite.wpull_hooks", level="WARNING"):
+            self.update()
+        self.assertFalse(self.plugin.job_data["scrape"])
+        self.assertEqual(self.scraper._document_scrapers, [])
+
+
+class HookLoggerNameTests(unittest.TestCase):
+    """wpull loads this file as a plugin script, so its logger name must be set explicitly.
+
+    Otherwise the crawl's progress lines (for example "Finished grab ...") miss the
+    console handlers that configure_logging() attaches to the "libgrabsite" logger.
+    """
+
+    def test_logger_is_under_libgrabsite_when_loaded_as_a_plugin(self):
+        import importlib.util
+
+        # Load the file the way wpull does: as a standalone module named "wpull_hooks".
+        spec = importlib.util.spec_from_file_location("wpull_hooks", wh.__file__)
+        plugin = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(plugin)
+        self.assertEqual(plugin.__name__, "wpull_hooks")
+        self.assertEqual(plugin.logger.name, "libgrabsite.wpull_hooks")
+
 
 
 if __name__ == "__main__":
