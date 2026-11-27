@@ -7,6 +7,7 @@ import re
 import glob
 import os
 import sys
+import urllib.parse
 import urllib.request
 import shutil
 import binascii
@@ -57,6 +58,19 @@ def validate_non_negative_or_inf(ctx, param, value):
     return value
 
 
+def validate_concurrent(ctx, param, value):
+    # The default -1 means "not given", so it is the only value below 1 allowed.
+    if value != -1 and value < 1:
+        raise click.BadParameter("must be at least 1")
+    return value
+
+
+def is_http_url(url):
+    """Return True for an absolute http:// or https:// URL with a host."""
+    parts = urllib.parse.urlsplit(url)
+    return parts.scheme in ("http", "https") and bool(parts.netloc)
+
+
 def replace_2arg(args, arg, replacement):
     try:
         idx = args.index(arg)
@@ -94,7 +108,7 @@ def load_resume_state(working_dir):
         sys.exit(1)
 
     def read(name):
-        with open(os.path.join(working_dir, name), "r") as f:
+        with open(os.path.join(working_dir, name), "r", encoding="utf-8") as f:
             return f.read()
 
     try:
@@ -159,45 +173,45 @@ def write_control_files(
         else:
             shutil.copyfile(input_file, dir_input_file)
 
-    with open("{}/id".format(working_dir), "w") as f:
+    with open("{}/id".format(working_dir), "w", encoding="utf-8") as f:
         f.write(id)
 
-    with open("{}/start_url".format(working_dir), "w") as f:
+    with open("{}/start_url".format(working_dir), "w", encoding="utf-8") as f:
         f.write(claim_start_url)
 
-    with open("{}/all_start_urls".format(working_dir), "w") as f:
+    with open("{}/all_start_urls".format(working_dir), "w", encoding="utf-8") as f:
         for u in start_url:
             f.write(u + "\n")
 
-    with open("{}/concurrency".format(working_dir), "w") as f:
+    with open("{}/concurrency".format(working_dir), "w", encoding="utf-8") as f:
         f.write(str(concurrency))
 
-    with open("{}/max_content_length".format(working_dir), "w") as f:
+    with open("{}/max_content_length".format(working_dir), "w", encoding="utf-8") as f:
         f.write(str(max_content_length))
 
-    with open("{}/igsets".format(working_dir), "w") as f:
+    with open("{}/igsets".format(working_dir), "w", encoding="utf-8") as f:
         f.write("{}{}".format("" if no_global_igset else "global,", igsets))
 
     if video:
-        with open("{}/video".format(working_dir), "w") as f:
+        with open("{}/video".format(working_dir), "w", encoding="utf-8") as f:
             pass
 
     if not igon:
-        with open("{}/igoff".format(working_dir), "w") as f:
+        with open("{}/igoff".format(working_dir), "w", encoding="utf-8") as f:
             pass
 
-    with open("{}/ignores".format(working_dir), "w") as f:
+    with open("{}/ignores".format(working_dir), "w", encoding="utf-8") as f:
         if import_ignores is not None:
-            with open(import_ignores, "r") as src:
+            with open(import_ignores, "r", encoding="utf-8") as src:
                 f.write(src.read())
 
-    with open("{}/delay".format(working_dir), "w") as f:
+    with open("{}/delay".format(working_dir), "w", encoding="utf-8") as f:
         f.write(delay)
 
-    with open("{}/scrape".format(working_dir), "w") as f:
+    with open("{}/scrape".format(working_dir), "w", encoding="utf-8") as f:
         pass
 
-    with open("{}/warc_name".format(working_dir), "w") as f:
+    with open("{}/warc_name".format(working_dir), "w", encoding="utf-8") as f:
         f.write(warc_name)
 
 
@@ -205,11 +219,16 @@ def write_control_files(
 @click.option(
     "--concurrency",
     default=2,
+    type=click.IntRange(min=1),
     metavar="NUM",
     help="Use this many connections to fetch in parallel (default: 2).",
 )
 @click.option(
-    "--concurrent", default=-1, metavar="NUM", help="Alias for --concurrency."
+    "--concurrent",
+    default=-1,
+    callback=validate_concurrent,
+    metavar="NUM",
+    help="Alias for --concurrency.",
 )
 @click.option(
     "--delay",
@@ -295,6 +314,7 @@ def write_control_files(
 @click.option(
     "--warc-max-size",
     default=5368709120,
+    type=click.IntRange(min=1),
     metavar="BYTES",
     help="Try to limit each WARC file to around BYTES bytes before rolling over "
     "to a new WARC file (default: 5368709120, which is 5GiB).",
@@ -488,6 +508,10 @@ def main(
         re.match("^(ftp|https?)://", input_file)
     )
     if not resume:
+        for url in start_url:
+            if not is_http_url(url):
+                logger.error("START_URL must be an http:// or https:// URL, not %r", url)
+                sys.exit(1)
         if start_url:
             claim_start_url = start_url[0]
         elif input_file_is_remote:

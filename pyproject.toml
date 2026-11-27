@@ -54,7 +54,7 @@ extend-exclude = ["build", ".venv"]
 
 [tool.ruff.lint]
 # Pyflakes errors plus pycodestyle errors that are always bugs.
-select = ["E4", "E7", "E9", "F"]
+select = ["E4", "E7", "E9", "F", "B"]
 
 [tool.ruff.lint.per-file-ignores]
 # main.py and server.py must run code (faulthandler.enable(), txaio.use_asyncio())

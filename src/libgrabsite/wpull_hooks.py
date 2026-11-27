@@ -223,6 +223,7 @@ class FileChangedWatcher(object):
         # at least once
         self.last_mtime = -1
         self._pending_mtime = None
+        self._last_failure = None
 
     def has_changed(self):
         now_mtime = mtime_with_cache(self.fname)
@@ -238,6 +239,24 @@ class FileChangedWatcher(object):
             self.last_mtime = self._pending_mtime
             self._pending_mtime = None
             logger.info("Imported %s", self.fname)
+
+    def report_failure(self, error):
+        """Log a failed parse once per file state; the file is still retried on later polls.
+
+        The same mtime and error repeat on every URL until the file is fixed, so
+        only the first occurrence is logged.
+        """
+        key = (self._pending_mtime, repr(error))
+        if key == self._last_failure:
+            logger.debug("Still cannot read %s: %s", self.fname, error)
+            return
+        self._last_failure = key
+        logger.error(
+            "Could not read %s; keeping the previous value: %s",
+            self.fname,
+            error,
+            exc_info=error,
+        )
 
 
 ICY_FIELD_PATTERN = re2.compile("(?i)^(icy-|ice-|x-audiocast-)")
@@ -391,7 +410,7 @@ class GrabSitePlugin(WpullPlugin):
                 {
                     "type": "stdout",
                     "job_data": self.job_data,
-                    "message": message.decode("utf-8"),
+                    "message": message.decode("utf-8", errors="replace"),
                 }
             )
         except Exception as e:
@@ -405,16 +424,16 @@ class GrabSitePlugin(WpullPlugin):
                 {
                     "type": "stderr",
                     "job_data": self.job_data,
-                    "message": message.decode("utf-8"),
+                    "message": message.decode("utf-8", errors="replace"),
                 }
             )
         except Exception as e:
             self.real_stderr_write((str(e) + "\n").encode("utf-8"))
 
     def init_job_data(self):
-        with open(cf("id")) as f:
+        with open(cf("id"), encoding="utf-8") as f:
             ident = f.read().strip()
-        with open(cf("start_url")) as f:
+        with open(cf("start_url"), encoding="utf-8") as f:
             start_url = f.read().strip()
         self.job_data = {
             "ident": ident,
@@ -449,38 +468,50 @@ class GrabSitePlugin(WpullPlugin):
 
         self.loop.create_task(dashboard_client.sender(self, ws_url))
 
-    @swallow_exception
-    def update_max_content_length(self):
-        if not self.watchers["max_content_length"].has_changed():
-            return
-        with open(self.watchers["max_content_length"].fname, "r") as f:
-            limit = int(f.read().strip())
-        self.job_data["max_content_length"] = limit
-        self.watchers["max_content_length"].mark_seen()
-        logger.info("Max content length set to %s", limit)
+    def _apply_if_changed(self, name, apply):
+        """Call apply(fname) when the named control file has changed.
 
-    @swallow_exception
-    def update_delay(self):
-        if not self.watchers["delay"].has_changed():
+        A file that fails to parse is not marked seen, so it is retried, but the
+        failure is logged once per file state (see FileChangedWatcher.report_failure).
+        """
+        watcher = self.watchers[name]
+        if not watcher.has_changed():
             return
-        with open(self.watchers["delay"].fname, "r") as f:
-            content = f.read()
+        try:
+            apply(watcher.fname)
+        except Exception as e:
+            watcher.report_failure(e)
+            return
+        watcher.mark_seen()
+
+    def update_max_content_length(self):
+        def apply(fname):
+            with open(fname, "r", encoding="utf-8") as f:
+                limit = int(f.read().strip())
+            self.job_data["max_content_length"] = limit
+            logger.info("Max content length set to %s", limit)
+
+        self._apply_if_changed("max_content_length", apply)
+
+    def update_delay(self):
+        def apply(fname):
+            with open(fname, "r", encoding="utf-8") as f:
+                content = f.read()
             self.job_data["delay_min"], self.job_data["delay_max"] = (
                 libgrabsite.parse_delay(content)
             )
-            self.watchers["delay"].mark_seen()
             logger.info(
                 "Delay set to %s-%s ms",
                 self.job_data["delay_min"],
                 self.job_data["delay_max"],
             )
 
-    @swallow_exception
+        self._apply_if_changed("delay", apply)
+
     def update_concurrency(self):
-        if not self.watchers["concurrency"].has_changed():
-            return
-        with open(self.watchers["concurrency"].fname, "r") as f:
-            concurrency = int(f.read().strip())
+        def apply(fname):
+            with open(fname, "r", encoding="utf-8") as f:
+                concurrency = int(f.read().strip())
             if concurrency < 1:
                 logger.warning(
                     "Concurrency %s is below 1; using 1 instead", concurrency
@@ -488,8 +519,9 @@ class GrabSitePlugin(WpullPlugin):
                 concurrency = 1
             self.job_data["concurrency"] = concurrency
             logger.info("Concurrency set to %s", concurrency)
-        self.app_session.factory["PipelineSeries"].concurrency = concurrency
-        self.watchers["concurrency"].mark_seen()
+            self.app_session.factory["PipelineSeries"].concurrency = concurrency
+
+        self._apply_if_changed("concurrency", apply)
 
     stop_path = cf("stop")
 
@@ -546,7 +578,7 @@ class GrabSitePlugin(WpullPlugin):
         ignores = set()
 
         try:
-            with open(cf("igsets"), "r") as f:
+            with open(cf("igsets"), "r", encoding="utf-8") as f:
                 igset_names = libgrabsite.split_igsets(f.read())
         except OSError as e:
             # Still apply the user's own ignores file below.
@@ -564,7 +596,7 @@ class GrabSitePlugin(WpullPlugin):
                 if include_ignore_line(pattern):
                     ignores.update(self.ignore_pattern_to_regexp_strings(pattern))
 
-        with open(cf("ignores"), "r") as f:
+        with open(cf("ignores"), "r", encoding="utf-8") as f:
             lines = f.read().strip("\n").split("\n")
             for pattern in lines:
                 if include_ignore_line(pattern):

@@ -632,6 +632,96 @@ class PutWsQueueTests(unittest.TestCase):
         self.assertEqual(queued["job_data"]["items_queued"], 1)
 
 
+class UnparseableControlFileTests(unittest.TestCase):
+    """A control file that keeps failing to parse is reported once, not once per URL."""
+
+    # (watcher name, update method, bad contents, good contents, check after good)
+    CASES = [
+        ("concurrency", "update_concurrency", "abc", "3",
+         lambda p: p.job_data["concurrency"] == 3),
+        ("delay", "update_delay", "12-", "100-200",
+         lambda p: p.job_data["delay_min"] == 100),
+        ("max_content_length", "update_max_content_length", "x", "500",
+         lambda p: p.job_data["max_content_length"] == 500),
+    ]
+
+    def setUp(self):
+        import os
+        import tempfile
+
+        wh.clear_file_caches()
+        self.addCleanup(wh.clear_file_caches)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.os = os
+        self.p = wh.GrabSitePlugin.__new__(wh.GrabSitePlugin)
+        self.p.job_data = {}
+        self.p.app_session = mock.MagicMock()
+
+    def write(self, name, text, mtime):
+        path = self.os.path.join(self.tmp.name, name)
+        with open(path, "w") as f:
+            f.write(text)
+        self.os.utime(path, (mtime, mtime))
+        wh.clear_file_caches()
+        return path
+
+    def test_failure_logged_once_while_file_unchanged(self):
+        for name, method, bad, _good, _check in self.CASES:
+            with self.subTest(name=name):
+                path = self.write(name, bad, 1000)
+                self.p.watchers = {name: wh.FileChangedWatcher(path)}
+                with mock.patch.object(wh.logger, "exception") as exc, \
+                        mock.patch.object(wh.logger, "error") as err:
+                    for _ in range(5):
+                        getattr(self.p, method)()
+                        wh.clear_file_caches()
+                self.assertEqual(exc.call_count + err.call_count, 1)
+
+    def test_fixed_file_is_still_applied(self):
+        for name, method, bad, good, check in self.CASES:
+            with self.subTest(name=name):
+                path = self.write(name, bad, 1000)
+                self.p.watchers = {name: wh.FileChangedWatcher(path)}
+                with mock.patch.object(wh.logger, "exception"), \
+                        mock.patch.object(wh.logger, "error"):
+                    getattr(self.p, method)()
+                self.write(name, good, 2000)
+                getattr(self.p, method)()
+                self.assertTrue(check(self.p))
+
+
+class OutputDecodingTests(unittest.TestCase):
+    """Bytes that are not valid UTF-8 must still reach the dashboard."""
+
+    def make_plugin(self):
+        p = wh.GrabSitePlugin.__new__(wh.GrabSitePlugin)
+        p.job_data = {}
+        p.real_stdout_write = mock.Mock()
+        p.real_stderr_write = mock.Mock()
+        p.put_ws_queue = mock.Mock()
+        return p
+
+    def test_invalid_utf8_stdout_reaches_dashboard(self):
+        p = self.make_plugin()
+        p.stdout_write_both(b"caf\xe9\n")
+        p.real_stdout_write.assert_called_once_with(b"caf\xe9\n")
+        p.real_stderr_write.assert_not_called()
+        p.put_ws_queue.assert_called_once()
+        event = p.put_ws_queue.call_args[0][0]
+        self.assertEqual(event["type"], "stdout")
+        self.assertEqual(event["message"], "caf\ufffd\n")
+
+    def test_invalid_utf8_stderr_reaches_dashboard(self):
+        p = self.make_plugin()
+        p.stderr_write_both(b"bad \xff byte\n")
+        p.real_stderr_write.assert_called_once_with(b"bad \xff byte\n")
+        p.put_ws_queue.assert_called_once()
+        event = p.put_ws_queue.call_args[0][0]
+        self.assertEqual(event["type"], "stderr")
+        self.assertEqual(event["message"], "bad \ufffd byte\n")
+
+
 class CombinedRegexpRobustnessTests(unittest.TestCase):
     """One bad ignore pattern must not disable the rest."""
 

@@ -350,5 +350,136 @@ class IgsetOptionTests(unittest.TestCase):
         self.assertIsNone(code)
 
 
+class StartUrlSchemeTests(unittest.TestCase):
+    """START_URL must be an http:// or https:// URL; anything else exits with an error."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = os.path.join(self._tmp.name, "crawl")
+
+    def test_scheme_less_url_exits_with_error(self):
+        with self.assertLogs("libgrabsite.main", "ERROR") as logs:
+            _, code = run_main(
+                start_url=("example.com",), dir=self.dir, which_wpull_command=True
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("example.com", logs.output[0])
+        self.assertFalse(os.path.exists(self.dir))
+
+    def test_other_urls_rejected(self):
+        for url in ("ftp://a.test/", "//a.test/", "a.test/x", "file:///etc/passwd", "http:/a.test"):
+            with self.subTest(url=url):
+                with self.assertLogs("libgrabsite.main", "ERROR"):
+                    _, code = run_main(
+                        start_url=(url,), dir=self.dir, which_wpull_command=True
+                    )
+                self.assertEqual(code, 1)
+                self.assertFalse(os.path.exists(self.dir))
+
+    def test_http_and_https_accepted(self):
+        for i, url in enumerate(("http://a.test/", "https://a.test/x")):
+            with self.subTest(url=url):
+                _, code = run_main(
+                    start_url=(url,),
+                    dir=os.path.join(self._tmp.name, str(i)),
+                    which_wpull_command=True,
+                )
+                self.assertIsNone(code)
+
+
+class NumericOptionTests(unittest.TestCase):
+    """Out-of-range numbers are rejected by click, before anything is created."""
+
+    def invoke(self, *args):
+        from click.testing import CliRunner
+
+        return CliRunner().invoke(
+            main, ["https://a.test/", "--which-wpull-args-partial", *args]
+        )
+
+    def test_concurrency_must_be_at_least_one(self):
+        for value in ("0", "-3"):
+            with self.subTest(value=value):
+                self.assertEqual(self.invoke("--concurrency", value).exit_code, 2)
+
+    def test_concurrent_alias_must_be_at_least_one(self):
+        self.assertEqual(self.invoke("--concurrent", "0").exit_code, 2)
+
+    def test_warc_max_size_must_be_positive(self):
+        for value in ("0", "-5"):
+            with self.subTest(value=value):
+                self.assertEqual(self.invoke("--warc-max-size", value).exit_code, 2)
+
+    def test_valid_values_accepted(self):
+        for args in (
+            ["--concurrency", "1"],
+            ["--concurrent", "4"],
+            ["--warc-max-size", "1"],
+            [],
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(self.invoke(*args).exit_code, 0)
+
+
+_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+
+class ControlFileEncodingTests(unittest.TestCase):
+    """Control files are UTF-8 whichever encoding the platform locale uses.
+
+    The check runs in a child interpreter with an ASCII locale, so a non-ASCII
+    URL fails loudly if any reader or writer relies on the locale default.
+    """
+
+    SCRIPT = """
+import sys
+sys.path[:0] = [{src!r}, {root!r}]
+from libgrabsite.main import write_control_files
+from libgrabsite import wpull_hooks as wh
+
+url = "http://a.test/caf\\u00e9"
+write_control_files(
+    {wd!r}, None, False, "abc123", url, (url,), "warc", 2, -1, "", False,
+    True, False, {ignores!r}, "0",
+)
+assert wh.read_start_urls() == [url], wh.read_start_urls()
+plugin = wh.GrabSitePlugin.__new__(wh.GrabSitePlugin)
+plugin.all_start_netlocs = set()
+plugin.print_to_terminal = lambda s: None
+plugin._rebuild_ignores()
+assert plugin.combined_ignore_regexp.search(url), "ignore pattern not loaded"
+"""
+
+    def test_non_ascii_url_and_ignores_round_trip_under_ascii_locale(self):
+        import subprocess
+        import sys
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wd = os.path.join(tmp, "crawl")
+            os.makedirs(wd)
+            ignores = os.path.join(tmp, "ignores.txt")
+            with open(ignores, "wb") as f:
+                f.write("/café\n".encode("utf-8"))
+            script = self.SCRIPT.format(
+                src=os.path.join(_ROOT, "src"), root=_ROOT, wd=wd, ignores=ignores
+            )
+            env = dict(
+                os.environ,
+                LC_ALL="C",
+                LANG="C",
+                PYTHONUTF8="0",
+                PYTHONCOERCECLOCALE="0",
+                GRAB_SITE_WORKING_DIR=wd,
+            )
+            proc = subprocess.run(
+                [sys.executable, "-X", "utf8=0", "-c", script],
+                env=env,
+                capture_output=True,
+            )
+            stderr = proc.stderr.decode("utf-8", "replace")
+            self.assertEqual(proc.returncode, 0, stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

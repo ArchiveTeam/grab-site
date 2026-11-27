@@ -30,17 +30,29 @@ def get_cache_filename(url):
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
 
 
+# wget exit codes whose output is kept: 0 for success, and 8 for an HTTP error
+# response, which --content-on-error saves on purpose. Any other status means
+# the download failed or was cut short.
+WGET_KEEP_EXIT_CODES = (0, 8)
+
+
 def get_body(url):
     fname = get_cache_filename(url)
     if os.path.exists(fname):
         with open(fname, "rb") as f:
             return f.read()
-    else:
-        subprocess.call(["wget", "--content-on-error", "-U", UA, url, "-O", fname])
-        with open(fname + ".info.json", "w") as f:
-            f.write(json.dumps({"url": url}))
-        with open(fname, "rb") as f:
-            return f.read()
+    returncode = subprocess.call(
+        ["wget", "--content-on-error", "-U", UA, url, "-O", fname]
+    )
+    if returncode not in WGET_KEEP_EXIT_CODES or not os.path.exists(fname):
+        # Don't cache a failed download, or the next call would reuse it forever.
+        if os.path.exists(fname):
+            os.remove(fname)
+        raise RuntimeError(f"wget exited with status {returncode} for {url}")
+    with open(fname + ".info.json", "w") as f:
+        f.write(json.dumps({"url": url}))
+    with open(fname, "rb") as f:
+        return f.read()
 
 
 def lower_escapes(url):
@@ -248,14 +260,17 @@ def main():
 
     assert os.path.exists(cache_dir)
 
-    if len(sys.argv) == 2:
-        # Just save and print the body
-        sys.stdout.buffer.write(get_body(sys.argv[1]))
-    elif len(sys.argv) == 3:
-        url1, url2 = sys.argv[1], sys.argv[2]
-        compare_unprocessed_bodies(get_body(url1), get_body(url2), url1, url2)
-    else:
-        assert 0, sys.argv
+    try:
+        if len(sys.argv) == 2:
+            # Just save and print the body
+            sys.stdout.buffer.write(get_body(sys.argv[1]))
+        elif len(sys.argv) == 3:
+            url1, url2 = sys.argv[1], sys.argv[2]
+            compare_unprocessed_bodies(get_body(url1), get_body(url2), url1, url2)
+        else:
+            assert 0, sys.argv
+    except RuntimeError as e:
+        sys.exit(str(e))
 
 
 if __name__ == "__main__":

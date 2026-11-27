@@ -1,4 +1,7 @@
+import os
+import tempfile
 import unittest
+from unittest import mock
 
 from tests.unit import _stubs  # noqa: F401
 from libgrabsite import dupespotter
@@ -99,6 +102,55 @@ class UserAgentTests(unittest.TestCase):
 class Md5UrlTests(unittest.TestCase):
     def test_known_value(self):
         self.assertEqual(dupespotter.md5_url("a"), "0cc175b9c0f1b6a831c399e269772661")
+
+
+class GetBodyTests(unittest.TestCase):
+    """get_body caches only downloads that wget completed."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        patcher = mock.patch.object(dupespotter, "cache_dir", self._tmp.name)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.url = "http://a.test/page"
+        self.fname = dupespotter.get_cache_filename(self.url)
+
+    def fake_wget(self, returncode, body):
+        def run(argv, *args, **kwargs):
+            out = argv[argv.index("-O") + 1]
+            with open(out, "wb") as f:
+                f.write(body)
+            return returncode
+
+        return mock.patch.object(dupespotter.subprocess, "call", side_effect=run)
+
+    def test_network_failure_is_not_cached(self):
+        with self.fake_wget(4, b""):
+            with self.assertRaises(RuntimeError):
+                dupespotter.get_body(self.url)
+        self.assertFalse(os.path.exists(self.fname))
+        self.assertFalse(os.path.exists(self.fname + ".info.json"))
+
+        # The next call tries the download again instead of returning a cached empty body.
+        with self.fake_wget(0, b"<html>ok</html>") as call:
+            self.assertEqual(dupespotter.get_body(self.url), b"<html>ok</html>")
+        self.assertEqual(call.call_count, 1)
+
+    def test_error_page_body_is_kept(self):
+        # wget --content-on-error saves an HTTP error page; that body is wanted.
+        with self.fake_wget(8, b"<h1>404</h1>"):
+            self.assertEqual(dupespotter.get_body(self.url), b"<h1>404</h1>")
+        with self.fake_wget(0, b"unused") as call:
+            self.assertEqual(dupespotter.get_body(self.url), b"<h1>404</h1>")
+        self.assertEqual(call.call_count, 0)
+
+    def test_successful_download_is_cached(self):
+        with self.fake_wget(0, b"body"):
+            self.assertEqual(dupespotter.get_body(self.url), b"body")
+        with self.fake_wget(0, b"unused") as call:
+            self.assertEqual(dupespotter.get_body(self.url), b"body")
+        self.assertEqual(call.call_count, 0)
 
 
 if __name__ == "__main__":
