@@ -61,13 +61,20 @@ def read_start_urls():
 def re_compile(regexp):
     # Validate with re first, because re2 may be more prone to segfaulting on
     # bad regexps, and because re returns useful errors.
-    re.compile(regexp)
+    return _re2_or_re(regexp, re.compile(regexp))
+
+
+def _re2_or_re(regexp, plain):
+    """Compile regexp with re2, falling back to plain (its re.compile result).
+
+    plain must already be a successful re.compile(regexp).
+    """
     try:
         return re2.compile(regexp)
     except (re.error, re2.error):
         # Regular expressions with lookaround expressions cannot be compiled with
-        # re2, so on error try compiling with re.
-        return re.compile(regexp)
+        # re2, so on error use the re version.
+        return plain
 
 
 def _can_join(pattern):
@@ -104,14 +111,14 @@ class CombinedRegexp:
         self._separate = []  # compiled regexps searched one at a time
         for pattern in patterns:
             try:
-                groups = re.compile(pattern).groups
-                rx = re_compile(pattern)
+                plain = re.compile(pattern)
             except re.error as e:
                 self.rejected.append((pattern, str(e)))
                 continue
+            rx = _re2_or_re(pattern, plain)
             self.accepted.append(pattern)
             self.compiled.append((pattern, rx))
-            if groups or not _can_join(pattern):
+            if plain.groups or not _can_join(pattern):
                 self._separate.append(rx)
             else:
                 joinable.append((pattern, rx))
@@ -276,27 +283,30 @@ def find_icy_reason(response) -> str | None:
     return None
 
 
+def _header(response, name):
+    """Return the first value of header name, or None if it is absent.
+
+    Header names are case-insensitive (RFC 9110), so the comparison lowercases.
+    """
+    for field, value in response.fields.get_all():
+        if field.lower() == name:
+            return value
+    return None
+
+
 def get_content_length(response) -> int:
+    value = _header(response, "content-length")
+    if value is None:
+        return -1
     try:
-        # Header names are case-insensitive (RFC 9110).
-        return int(
-            list(
-                p for p in response.fields.get_all() if p[0].lower() == "content-length"
-            )[0][1]
-        )
-    except (IndexError, ValueError):
+        return int(value)
+    except ValueError:
         return -1
 
 
 def has_content_type_video(response) -> bool:
-    try:
-        # Header names are case-insensitive (RFC 9110).
-        t = list(
-            p for p in response.fields.get_all() if p[0].lower() == "content-type"
-        )[0][1]
-        return t.lower().startswith("video/")
-    except (IndexError, ValueError):
-        return False
+    value = _header(response, "content-type")
+    return value is not None and value.lower().startswith("video/")
 
 
 def response_status_code(response) -> int:
