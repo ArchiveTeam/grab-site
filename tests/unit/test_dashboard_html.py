@@ -18,7 +18,7 @@ PACKAGE_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "src", "libgra
 def read_js():
     """All dashboard JavaScript, concatenated. Every module is checked, not just one."""
     sources = []
-    for path, asset in sorted(dashboard_assets.ASSETS.items()):
+    for _path, asset in sorted(dashboard_assets.ASSETS.items()):
         if asset.content_type.startswith("text/javascript"):
             with open(os.path.join(PACKAGE_DIR, asset.file), encoding="utf-8") as f:
                 sources.append(f.read())

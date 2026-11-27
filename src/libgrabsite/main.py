@@ -46,7 +46,7 @@ def validate_delay(ctx, param, value):
     try:
         libgrabsite.parse_delay(value)
     except ValueError as e:
-        raise click.BadParameter(str(e))
+        raise click.BadParameter(str(e)) from e
     return value
 
 
@@ -54,7 +54,7 @@ def validate_non_negative_or_inf(ctx, param, value):
     try:
         libgrabsite.parse_non_negative_or_inf(value)
     except ValueError as e:
-        raise click.BadParameter(str(e))
+        raise click.BadParameter(str(e)) from e
     return value
 
 
