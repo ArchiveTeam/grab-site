@@ -209,6 +209,19 @@ def write_control_files(
         f.write(warc_name)
 
 
+def _find_wpull():
+    """Return the best guess at the wpull executable.
+
+    Console scripts from pip/pipx live beside the interpreter that runs
+    grab-site, so check there first, then fall back to PATH, then to the
+    bare name so the printed command still reads sensibly.
+    """
+    candidate = os.path.join(os.path.dirname(sys.executable), "wpull")
+    if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+        return candidate
+    return shutil.which("wpull") or "wpull"
+
+
 @click.command()
 @click.option(
     "--concurrency",
@@ -666,7 +679,7 @@ def main(
     # only reason to use this is if you're starting wpull manually with modified
     # arguments, and wpull_hooks.py requires the control files.
     if which_wpull_command:
-        bin = sys.argv[0].replace("/grab-site", "/wpull")  # TODO
+        bin = _find_wpull()
         print(
             "GRAB_SITE_WORKING_DIR={} DUPESPOTTER_ENABLED={} {} {}".format(
                 working_dir,

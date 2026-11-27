@@ -6,8 +6,10 @@ import io
 import os
 import re
 import tempfile
+import unittest.mock
 
 from libgrabsite.main import main, replace_2arg, load_resume_state, write_control_files
+from libgrabsite import main as main_mod
 
 
 class Replace2ArgTests(unittest.TestCase):
@@ -479,6 +481,28 @@ assert plugin.combined_ignore_regexp.search(url), "ignore pattern not loaded"
             )
             stderr = proc.stderr.decode("utf-8", "replace")
             self.assertEqual(proc.returncode, 0, stderr)
+
+
+class FindWpullTests(unittest.TestCase):
+    def test_prefers_wpull_beside_interpreter(self):
+        with tempfile.TemporaryDirectory() as d:
+            wpull = os.path.join(d, "wpull")
+            open(wpull, "w").close()
+            os.chmod(wpull, 0o755)
+            with unittest.mock.patch.object(main_mod.sys, "executable", os.path.join(d, "python")):
+                self.assertEqual(main_mod._find_wpull(), wpull)
+
+    def test_falls_back_to_path_lookup(self):
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(
+            main_mod.sys, "executable", os.path.join(d, "python")
+        ), unittest.mock.patch.object(main_mod.shutil, "which", return_value="/usr/bin/wpull"):
+            self.assertEqual(main_mod._find_wpull(), "/usr/bin/wpull")
+
+    def test_falls_back_to_bare_name(self):
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(
+            main_mod.sys, "executable", os.path.join(d, "python")
+        ), unittest.mock.patch.object(main_mod.shutil, "which", return_value=None):
+            self.assertEqual(main_mod._find_wpull(), "wpull")
 
 
 if __name__ == "__main__":
