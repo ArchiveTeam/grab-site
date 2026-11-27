@@ -274,10 +274,16 @@ ICY_VALUE_PATTERN = re2.compile("(?i)^icecast")
 
 
 def find_icy_reason(response) -> str | None:
-    """Return the ignore tag if the response looks like an Icecast/SHOUTcast stream."""
-    if response.version == "ICY":
+    """Return the ignore tag if the response looks like an Icecast/SHOUTcast stream.
+
+    wpull's FTP responses have no HTTP status line or headers, so they never match.
+    """
+    if getattr(response, "version", None) == "ICY":
         return "[icy version]"
-    for field, value in response.fields.get_all():
+    fields = getattr(response, "fields", None)
+    if fields is None:
+        return None
+    for field, value in fields.get_all():
         if ICY_FIELD_PATTERN.match(field):
             return "[icy field]"
         # Header names are case-insensitive (RFC 9110), so "server" must match too.
@@ -290,11 +296,25 @@ def _header(response, name):
     """Return the first value of header name, or None if it is absent.
 
     Header names are case-insensitive (RFC 9110), so the comparison lowercases.
+    Responses without headers (FTP) have no header to find.
     """
-    for field, value in response.fields.get_all():
+    fields = getattr(response, "fields", None)
+    if fields is None:
+        return None
+    for field, value in fields.get_all():
         if field.lower() == name:
             return value
     return None
+
+
+def response_text(response) -> str:
+    """Return the response's status text: the HTTP reason phrase, or the FTP reply text."""
+    reason = getattr(response, "reason", None)
+    if reason is not None:
+        return reason
+    reply = getattr(response, "reply", None)
+    text = getattr(reply, "text", None)
+    return text if text is not None else ""
 
 
 def get_content_length(response) -> int:
@@ -389,8 +409,19 @@ class GrabSitePlugin(WpullPlugin):
             pass
 
     def forceful_stop_callback(self):
+        # Stopping the event loop here would end wpull's run_until_complete() with
+        # a RuntimeError, skipping its shutdown. Stopping wpull's application instead
+        # lets the run finish: no new URLs are started, and each worker stops once its
+        # in-flight request completes (so this can take as long as the read timeout).
+        # The exit hook then runs as usual.
         logger.warning("SIGTERM received; stopping now")
-        self.loop.stop()
+        try:
+            application = self.app_session.factory["Application"]
+        except KeyError:
+            # Without wpull's application object, fall back to the graceful stop.
+            self.graceful_stop_callback()
+            return
+        application.stop()
 
     def add_signal_handlers(self):
         try:
@@ -692,7 +723,7 @@ class GrabSitePlugin(WpullPlugin):
             response_message = str(error_info)
         elif response:
             response_code = response_status_code(response)
-            response_message = response.reason
+            response_message = response_text(response)
         response_code_str = str(response_code)
 
         if len(response_code_str) == 3 and response_code_str[0] in "12345":

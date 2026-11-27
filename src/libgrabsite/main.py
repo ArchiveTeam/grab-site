@@ -14,6 +14,7 @@ import binascii
 import datetime
 import shlex
 import click
+from click.core import ParameterSource
 import libgrabsite
 from libgrabsite.cli_common import print_version
 
@@ -133,6 +134,128 @@ def load_resume_state(working_dir):
 REMOTE_INPUT_TIMEOUT_SECS = 60
 
 
+def _write_text(working_dir, name, text):
+    with open(os.path.join(working_dir, name), "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def _set_marker(working_dir, name, present):
+    """Create the empty control file name when present, and remove it otherwise."""
+    path = os.path.join(working_dir, name)
+    if present:
+        open(path, "w", encoding="utf-8").close()
+    else:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+
+
+def _write_igsets(working_dir, igsets, no_global_igset):
+    _write_text(
+        working_dir,
+        "igsets",
+        "{}{}".format("" if no_global_igset else "global,", igsets),
+    )
+
+
+def _write_ignores(working_dir, import_ignores):
+    with open(os.path.join(working_dir, "ignores"), "w", encoding="utf-8") as f:
+        if import_ignores is not None:
+            with open(import_ignores, "r", encoding="utf-8") as src:
+                f.write(src.read())
+
+
+# Options whose values are stored in control files. A resumed crawl keeps the stored
+# values, unless the option is given again on the command line.
+RESUME_OPTION_PARAMS = (
+    "concurrency",
+    "concurrent",
+    "delay",
+    "max_content_length",
+    "igsets",
+    "ignore_sets",
+    "no_global_igset",
+    "video",
+    "igon",
+    "import_ignores",
+)
+
+
+def explicit_options(ctx):
+    """Return the names in RESUME_OPTION_PARAMS given on the command line, not defaults."""
+    if ctx is None:
+        return set()
+    return {
+        name
+        for name in RESUME_OPTION_PARAMS
+        if ctx.get_parameter_source(name) == ParameterSource.COMMANDLINE
+    }
+
+
+def apply_resume_overrides(
+    working_dir,
+    explicit,
+    *,
+    concurrency,
+    delay,
+    max_content_length,
+    igsets,
+    no_global_igset,
+    video,
+    igon,
+    import_ignores,
+):
+    """Write the control files for options that were given again when resuming.
+
+    Anything not in explicit keeps the value from the original run, including
+    control files edited by hand while the crawl was stopped.
+    """
+    if explicit & {"concurrency", "concurrent"}:
+        _write_text(working_dir, "concurrency", str(concurrency))
+    if "delay" in explicit:
+        _write_text(working_dir, "delay", delay)
+    if "max_content_length" in explicit:
+        _write_text(working_dir, "max_content_length", str(max_content_length))
+    if explicit & {"igsets", "ignore_sets", "no_global_igset"}:
+        _write_igsets(working_dir, igsets, no_global_igset)
+    if "video" in explicit:
+        _set_marker(working_dir, "video", video)
+    if "igon" in explicit:
+        _set_marker(working_dir, "igoff", not igon)
+    if "import_ignores" in explicit:
+        _write_ignores(working_dir, import_ignores)
+
+
+def _read_journal_offset(journal):
+    with open(journal, "r", encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("offset:"):
+                return int(line[len("offset:") :])
+    raise ValueError("%s has no offset line" % journal)
+
+
+def recover_warc_journals(working_dir, warc_name):
+    """Undo the partial record left by a crawl that was killed while writing a WARC.
+
+    wpull writes <warc>-wpullinc before each record and deletes it afterwards. A
+    kill in between leaves the journal behind, and wpull will not start while one
+    exists. The journal's offset is the WARC's length before that record, so
+    truncating to it removes the partial record. Returns the WARC files changed.
+    """
+    prefix = os.path.join(working_dir, warc_name)
+    changed = []
+    for journal in sorted(glob.glob(glob.escape(prefix) + "*-wpullinc")):
+        offset = _read_journal_offset(journal)
+        warc = journal[: -len("-wpullinc")]
+        if os.path.exists(warc) and os.path.getsize(warc) > offset:
+            with open(warc, "r+b") as f:
+                f.truncate(offset)
+            changed.append(warc)
+        os.remove(journal)
+    return changed
+
+
 def write_control_files(
     working_dir,
     input_file,
@@ -177,30 +300,15 @@ def write_control_files(
         for u in start_url:
             f.write(u + "\n")
 
-    with open("{}/concurrency".format(working_dir), "w", encoding="utf-8") as f:
-        f.write(str(concurrency))
-
-    with open("{}/max_content_length".format(working_dir), "w", encoding="utf-8") as f:
-        f.write(str(max_content_length))
-
-    with open("{}/igsets".format(working_dir), "w", encoding="utf-8") as f:
-        f.write("{}{}".format("" if no_global_igset else "global,", igsets))
-
+    _write_text(working_dir, "concurrency", str(concurrency))
+    _write_text(working_dir, "max_content_length", str(max_content_length))
+    _write_igsets(working_dir, igsets, no_global_igset)
     if video:
-        with open("{}/video".format(working_dir), "w", encoding="utf-8") as f:
-            pass
-
+        _set_marker(working_dir, "video", True)
     if not igon:
-        with open("{}/igoff".format(working_dir), "w", encoding="utf-8") as f:
-            pass
-
-    with open("{}/ignores".format(working_dir), "w", encoding="utf-8") as f:
-        if import_ignores is not None:
-            with open(import_ignores, "r", encoding="utf-8") as src:
-                f.write(src.read())
-
-    with open("{}/delay".format(working_dir), "w", encoding="utf-8") as f:
-        f.write(delay)
+        _set_marker(working_dir, "igoff", True)
+    _write_ignores(working_dir, import_ignores)
+    _write_text(working_dir, "delay", delay)
 
     with open("{}/scrape".format(working_dir), "w", encoding="utf-8") as f:
         pass
@@ -378,7 +486,10 @@ def _find_wpull():
     help="Resume an interrupted crawl in the existing directory given by --dir.  "
     "The URL queue, control files, and WARC progress are reused; "
     "START_URL and --input-file are taken from the directory.  "
-    "Other options (e.g. --level, --ua) are not remembered and must be repeated.",
+    "Options given again on the command line replace the stored values for "
+    "--concurrency, --delay, --max-content-length, --igsets, --no-global-igset, "
+    "--video, --igon and --import-ignores.  Other options (e.g. --level, --ua) "
+    "are not remembered and must be repeated.",
 )
 @click.option(
     "--finished-warc-dir",
@@ -644,6 +755,33 @@ def main(
     # Create DIR and DIR files only after which_wpull_args_* checks
     temp_dir = os.path.join(working_dir, "temp")
     if resume:
+        try:
+            recovered = recover_warc_journals(working_dir, warc_name)
+        except (OSError, ValueError) as e:
+            logger.error(
+                "Cannot undo the interrupted WARC write in %s: %s; remove the "
+                "*-wpullinc file named there after checking the WARC by hand",
+                working_dir,
+                e,
+            )
+            sys.exit(1)
+        for path in recovered:
+            logger.warning(
+                "Truncated %s to remove a partial record from the interrupted run",
+                path,
+            )
+        apply_resume_overrides(
+            working_dir,
+            explicit_options(click.get_current_context(silent=True)),
+            concurrency=concurrency,
+            delay=delay,
+            max_content_length=max_content_length,
+            igsets=igsets,
+            no_global_igset=no_global_igset,
+            video=video,
+            igon=igon,
+            import_ignores=import_ignores,
+        )
         # A fresh temp/ avoids stale "resp_cb" files from the interrupted run.
         shutil.rmtree(temp_dir, ignore_errors=True)
         os.makedirs(temp_dir)

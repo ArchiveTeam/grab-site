@@ -11,7 +11,6 @@ import importlib
 import os
 import re
 import sys
-import tempfile
 import types
 
 _SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "src"))

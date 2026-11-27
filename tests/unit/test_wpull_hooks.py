@@ -940,5 +940,81 @@ class StartUrlTests(unittest.TestCase):
         self.assertTrue(p.accept_url(_item("http://a.test/x.jpg"), True, {}))
 
 
+try:
+    from wpull.protocol.ftp.request import Reply as _FtpReply
+    from wpull.protocol.ftp.request import Response as _FtpResponse
+except ImportError:  # the unit tests also run without wpull installed
+    _FtpReply = _FtpResponse = None
+
+
+@unittest.skipIf(_FtpResponse is None, "needs the real wpull package")
+class FtpResponseTests(unittest.TestCase):
+    """wpull's FTP Response has no .fields, .version or .reason; the hooks must cope."""
+
+    def ftp_response(self):
+        response = _FtpResponse()
+        response.reply = _FtpReply(226, "Transfer complete")
+        return response
+
+    def test_icy_check_does_not_raise(self):
+        self.assertIsNone(wh.find_icy_reason(self.ftp_response()))
+
+    def test_content_length_is_unknown(self):
+        self.assertEqual(wh.get_content_length(self.ftp_response()), -1)
+
+    def test_content_type_is_not_video(self):
+        self.assertFalse(wh.has_content_type_video(self.ftp_response()))
+
+    def test_response_text_is_reply_text(self):
+        self.assertEqual(
+            wh.response_text(self.ftp_response()), "Transfer complete"
+        )
+
+    def test_response_text_is_reason_for_http(self):
+        self.assertEqual(wh.response_text(types.SimpleNamespace(reason="OK")), "OK")
+
+    def test_handle_result_counts_ftp_download(self):
+        p = wh.GrabSitePlugin.__new__(wh.GrabSitePlugin)
+        p.job_data = collections.defaultdict(int)
+        p.update_igoff = mock.Mock()
+        p.put_ws_queue = mock.Mock()
+        p.should_stop = mock.Mock(return_value=False)
+        result = p.handle_result(
+            types.SimpleNamespace(raw="ftp://example.com/f.txt"),
+            None,
+            None,
+            self.ftp_response(),
+        )
+        self.assertEqual(result, wh.Actions.NORMAL)
+        self.assertEqual(p.job_data["r2xx"], 1)
+        self.assertEqual(
+            p.put_ws_queue.call_args.args[0]["response_message"], "Transfer complete"
+        )
+
+
+class ForcefulStopTests(unittest.TestCase):
+    """SIGTERM must stop wpull's application, not call loop.stop() mid-run."""
+
+    def make_self(self, factory):
+        return types.SimpleNamespace(
+            loop=mock.Mock(),
+            app_session=types.SimpleNamespace(factory=factory),
+            graceful_stop_callback=mock.Mock(),
+        )
+
+    def test_stops_wpull_application_not_the_event_loop(self):
+        app = mock.Mock()
+        plugin = self.make_self({"Application": app})
+        wh.GrabSitePlugin.forceful_stop_callback(plugin)
+        app.stop.assert_called_once_with()
+        plugin.loop.stop.assert_not_called()
+
+    def test_falls_back_to_graceful_stop_without_application(self):
+        plugin = self.make_self({})
+        wh.GrabSitePlugin.forceful_stop_callback(plugin)
+        plugin.graceful_stop_callback.assert_called_once_with()
+        plugin.loop.stop.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

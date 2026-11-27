@@ -4,6 +4,8 @@ import { el, formatInt, formatTenths, hasText, link, regExpEscape, safeHref, try
 const FATAL_LINE_RE = /^Finished grab \S+ \S+ with exit code |^CRITICAL (Sorry|Please report)|^ERROR Fatal exception|No space left on device|^Fatal Python error:|^(Thread|Current thread) 0x/;
 const FINISHED_LINE_RE = /^Finished grab \S+ \S+ with exit code ([0-13-8])$/;
 export const URL_LINK_SELECTOR = ".line-normal, .line-error, .line-warning, .line-redirect, .log-url";
+// Where j/k left off: a job ident, HIDDEN after "hide all", or null to follow the filter.
+const HIDDEN = Symbol("hidden");
 
 const totalResponses = (job) =>
 	["r1xx", "r2xx", "r3xx", "r4xx", "r5xx", "runk"].reduce((sum, key) => sum + parseInt(job[key]), 0);
@@ -39,6 +41,7 @@ export class JobsRenderer {
 	#info = new Map();
 	#mouseInside = null;
 	#firstFilterMatch = null;
+	#navPosition = null;
 	#aligned = false;
 
 	constructor({ container, filterBox, numCrawls, historyLines, showNicks, moreDom, menu }) {
@@ -50,7 +53,10 @@ export class JobsRenderer {
 		this.#historyLines = historyLines;
 		this.#linesPerSegment = Math.max(1, Math.round(historyLines / 10));
 		container.classList.toggle("show-nicks", showNicks);
-		filterBox.addEventListener("input", () => this.applyFilter());
+		filterBox.addEventListener("input", () => {
+			this.#navPosition = null;
+			this.applyFilter();
+		});
 	}
 
 	handleData(data) {
@@ -87,11 +93,14 @@ export class JobsRenderer {
 		// An invalid pattern matches nothing until it is fixed.
 		this.#filterBox.setAttribute("aria-invalid", String(re === null));
 
+		// After j/k, only the job navigated to is shown. Its URL filter alone would
+		// also show any other job with the same start URL.
+		const onlyIdent = typeof this.#navPosition === "string" ? this.#navPosition : null;
 		this.#firstFilterMatch = null;
 		const matchedWindows = [];
 		for (const job of this.#jobs.sorted) {
 			const { logWindow } = this.#info.get(job.ident);
-			const matched = re !== null && re.test(job.url);
+			const matched = re !== null && re.test(job.url) && (onlyIdent === null || job.ident === onlyIdent);
 			logWindow.classList.toggle("log-window-hidden", !matched);
 			logWindow.classList.remove("log-window-expanded");
 			if (!matched) {
@@ -113,6 +122,11 @@ export class JobsRenderer {
 	}
 
 	setFilter(value) {
+		this.#navPosition = null;
+		this.#setFilterValue(value);
+	}
+
+	#setFilterValue(value) {
 		this.#filterBox.value = value;
 		this.applyFilter();
 	}
@@ -120,10 +134,22 @@ export class JobsRenderer {
 	showNextPrev(offset) {
 		const jobs = this.#jobs.sorted;
 		const n = jobs.length;
-		let idx = jobs.findIndex((job) => job.ident === this.#firstFilterMatch?.ident);
-		// Nothing shown yet: j goes to the first window, k to the last.
-		if (idx === -1) {
+		// Track the job by its ident, not its URL: two jobs can share a start URL,
+		// and a URL filter cannot tell them apart.
+		let idx;
+		if (this.#navPosition === HIDDEN) {
 			idx = n;
+		} else if (this.#navPosition !== null) {
+			idx = jobs.findIndex((job) => job.ident === this.#navPosition);
+			if (idx === -1) {
+				idx = n;
+			}
+		} else {
+			idx = jobs.findIndex((job) => job.ident === this.#firstFilterMatch?.ident);
+			// Nothing shown yet: j goes to the first window, k to the last.
+			if (idx === -1) {
+				idx = n;
+			}
 		}
 		idx += offset;
 		// Past either end, hide all windows; going past the hidden state wraps around.
@@ -132,7 +158,13 @@ export class JobsRenderer {
 		} else if (idx === n + 1) {
 			idx = 0;
 		}
-		this.setFilter(idx === n ? "^$" : `^${regExpEscape(jobs[idx].url)}$`);
+		if (idx === n) {
+			this.#navPosition = HIDDEN;
+			this.#setFilterValue("^$");
+		} else {
+			this.#navPosition = jobs[idx].ident;
+			this.#setFilterValue(`^${regExpEscape(jobs[idx].url)}$`);
+		}
 	}
 
 	openFirstMatch() {
@@ -157,11 +189,18 @@ export class JobsRenderer {
 		this.#numCrawls.textContent = n === 1 ? "1 crawl" : `${n} crawls`;
 	}
 
-	#toggleFilterFor(url) {
+	#toggleFilterFor(job) {
 		const filter = this.#filterBox.value;
-		const isOnlyThisJob = tryRegExp(filter)?.test(url) && filter.startsWith("^") && filter.endsWith("$");
+		const isOnlyThisJob = this.#navPosition === job.ident
+			|| (this.#navPosition === null && Boolean(tryRegExp(filter)?.test(job.url)) && filter.startsWith("^") && filter.endsWith("$"));
 		// If this job is already the only one shown, clicking again shows nothing.
-		this.setFilter(isOnlyThisJob ? "^$" : `^${regExpEscape(url)}$`);
+		if (isOnlyThisJob) {
+			this.setFilter("^$");
+			return;
+		}
+		// Select this job by ident, so another job with the same URL stays hidden.
+		this.#navPosition = job.ident;
+		this.#setFilterValue(`^${regExpEscape(job.url)}$`);
 	}
 
 	#createLogContainer(job) {
@@ -195,14 +234,18 @@ export class JobsRenderer {
 			ignores: el("span", { className: "job-ignores" }, "?"),
 		};
 
-		const startedISO = new Date(parseFloat(job.started_at) * 1000).toISOString();
+		// The server only forwards numeric started_at values, but a date that cannot
+		// be shown must not stop the dashboard, so fall back to a placeholder.
+		const started = new Date(parseFloat(job.started_at) * 1000);
+		const startedValid = !Number.isNaN(started.getTime());
+		const startedISO = startedValid ? started.toISOString() : "unknown start";
 		const note = el("span", { className: "job-note" });
 		const jobInfo = el("span", { className: "job-info" },
 			link(job.url, job.url, "inline-stat job-url"),
 			// Clicking anywhere in this area shows just this job's URL.
-			el("span", { className: "stats-elements", on: { click: () => this.#toggleFilterFor(job.url) } },
+			el("span", { className: "stats-elements", on: { click: () => this.#toggleFilterFor(job) } },
 				" on ",
-				el("span", { className: "inline-stat", title: startedISO }, startedISO.split("T")[0].slice(5)),
+				el("span", { className: "inline-stat", title: startedISO }, startedValid ? startedISO.split("T")[0].slice(5) : "?"),
 				el("span", { className: "inline-stat job-nick" }, this.#showNicks ? ` by ${job.started_by}` : ""),
 				note,
 				"; ",

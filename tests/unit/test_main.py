@@ -505,5 +505,191 @@ class FindWpullTests(unittest.TestCase):
             self.assertEqual(main_mod._find_wpull(), "wpull")
 
 
+class ResumeOverrideTests(unittest.TestCase):
+    """Options typed on the command line must take effect when a crawl resumes."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = self._tmp.name
+        main_mod.write_control_files(
+            self.dir,
+            input_file=None,
+            input_file_is_remote=False,
+            id="abc",
+            claim_start_url="http://a.test/",
+            start_url=("http://a.test/",),
+            warc_name="a.test-x",
+            concurrency=3,
+            max_content_length=-1,
+            igsets="",
+            no_global_igset=False,
+            video=True,
+            igon=False,
+            import_ignores=None,
+            delay="100",
+        )
+
+    def read(self, name):
+        with open(os.path.join(self.dir, name)) as f:
+            return f.read()
+
+    def values(self, **overrides):
+        values = dict(
+            concurrency=9,
+            delay="5",
+            max_content_length=-1,
+            igsets="",
+            no_global_igset=False,
+            video=True,
+            igon=False,
+            import_ignores=None,
+        )
+        values.update(overrides)
+        return values
+
+    def test_explicit_concurrency_is_written(self):
+        main_mod.apply_resume_overrides(self.dir, {"concurrency"}, **self.values())
+        self.assertEqual(self.read("concurrency"), "9")
+
+    def test_settings_not_given_explicitly_are_kept(self):
+        main_mod.apply_resume_overrides(self.dir, {"concurrency"}, **self.values())
+        self.assertEqual(self.read("delay"), "100")
+
+    def test_nothing_explicit_changes_nothing(self):
+        main_mod.apply_resume_overrides(self.dir, set(), **self.values())
+        self.assertEqual(self.read("concurrency"), "3")
+        self.assertEqual(self.read("delay"), "100")
+
+    def test_explicit_delay_is_written(self):
+        main_mod.apply_resume_overrides(self.dir, {"delay"}, **self.values())
+        self.assertEqual(self.read("delay"), "5")
+
+    def test_explicit_no_video_removes_video_marker(self):
+        self.assertTrue(os.path.exists(os.path.join(self.dir, "video")))
+        main_mod.apply_resume_overrides(self.dir, {"video"}, **self.values(video=False))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "video")))
+
+    def test_explicit_igon_removes_igoff_marker(self):
+        # The fixture uses igon=False, so the igoff marker exists to start with.
+        self.assertTrue(os.path.exists(os.path.join(self.dir, "igoff")))
+        main_mod.apply_resume_overrides(self.dir, {"igon"}, **self.values(igon=True))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "igoff")))
+
+    def test_explicit_igsets_keep_global_unless_disabled(self):
+        main_mod.apply_resume_overrides(
+            self.dir, {"igsets"}, **self.values(igsets="forums")
+        )
+        self.assertEqual(self.read("igsets"), "global,forums")
+
+
+class ResumeCliTests(unittest.TestCase):
+    """Through the real click command, including the explicit-option detection."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = os.path.join(self._tmp.name, "crawl")
+        from click.testing import CliRunner
+
+        self.runner = CliRunner()
+        result = self.runner.invoke(
+            main,
+            [
+                "--concurrency", "3", "--delay", "100", "--dir", self.dir,
+                "--which-wpull-command", "http://a.test/",
+            ],
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        open(os.path.join(self.dir, "wpull.db"), "w").close()
+
+    def read(self, name):
+        with open(os.path.join(self.dir, name)) as f:
+            return f.read()
+
+    def resume(self, *args):
+        return self.runner.invoke(
+            main, ["--resume", "--dir", self.dir, "--which-wpull-command", *args]
+        )
+
+    def test_explicit_concurrency_reaches_control_file_and_wpull(self):
+        result = self.resume("--concurrency", "9")
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(self.read("concurrency"), "9")
+        self.assertIn("--concurrent 9", result.output)
+
+    def test_default_concurrency_keeps_the_stored_value(self):
+        result = self.resume()
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(self.read("concurrency"), "3")
+
+    def test_explicit_delay_reaches_control_file(self):
+        self.resume("--delay", "5")
+        self.assertEqual(self.read("delay"), "5")
+
+
+class WarcJournalTests(unittest.TestCase):
+    """wpull writes DIR/<warc>-wpullinc before each record and removes it afterwards.
+
+    A kill mid-record leaves the journal behind, and wpull then refuses to start
+    until it is gone. The journal's offset is the length the WARC had before the
+    interrupted record, so truncating to it removes the partial record.
+    """
+
+    WARC_NAME = "a.test-2026"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = self._tmp.name
+        self.warc = os.path.join(self.dir, self.WARC_NAME + "-00000.warc.gz")
+        self.journal = self.warc + "-wpullinc"
+
+    def write_warc(self, size):
+        with open(self.warc, "wb") as f:
+            f.write(b"x" * size)
+
+    def write_journal(self, offset):
+        with open(self.journal, "w") as f:
+            f.write("wpull-journal-version:1\noffset:%d\n" % offset)
+
+    def recover(self):
+        return main_mod.recover_warc_journals(self.dir, self.WARC_NAME)
+
+    def test_truncates_warc_to_journal_offset_and_removes_journal(self):
+        self.write_warc(100)
+        self.write_journal(60)
+        self.assertEqual(self.recover(), [self.warc])
+        self.assertEqual(os.path.getsize(self.warc), 60)
+        self.assertFalse(os.path.exists(self.journal))
+
+    def test_offset_past_end_of_file_only_removes_journal(self):
+        self.write_warc(50)
+        self.write_journal(60)
+        self.recover()
+        self.assertEqual(os.path.getsize(self.warc), 50)
+        self.assertFalse(os.path.exists(self.journal))
+
+    def test_no_journal_leaves_warc_alone(self):
+        self.write_warc(100)
+        self.assertEqual(self.recover(), [])
+        self.assertEqual(os.path.getsize(self.warc), 100)
+
+    def test_journal_is_the_only_thing_blocking_wpull(self):
+        # Prove the journal is what stops wpull, then that recovery lets it start.
+        try:
+            from wpull.warc.recorder import WARCRecorder, WARCRecorderParams
+        except ImportError:
+            self.skipTest("needs the real wpull package")
+        prefix = os.path.join(self.dir, self.WARC_NAME)
+        self.write_warc(100)
+        self.write_journal(60)
+        params = WARCRecorderParams(temp_dir=self.dir)  # keep wpull's temp files here
+        with self.assertRaises(OSError):
+            WARCRecorder(prefix, params)
+        self.recover()
+        WARCRecorder(prefix, params)
+
+
 if __name__ == "__main__":
     unittest.main()

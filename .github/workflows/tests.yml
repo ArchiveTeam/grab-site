@@ -28,6 +28,19 @@ jobs:
         run: |
           ruff check .
 
+  javascript:
+    name: Dashboard JavaScript tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          # Node 22.12+ runs the dashboard's .js modules as ES modules without a package.json.
+          node-version: '22'
+      - name: Run node tests
+        run: node --test tests/js/*.test.mjs
+
   testing:
     runs-on: ubuntu-latest
     strategy:

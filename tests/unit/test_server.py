@@ -248,5 +248,64 @@ class BacklogTests(unittest.TestCase):
         self.assertEqual(dashboard.sendMessage.call_count, 1)
 
 
+class StartedAtValidationTests(unittest.TestCase):
+    """The dashboard turns started_at into a Date, so only real numbers may pass."""
+
+    def setUp(self):
+        self.dashboard = make_dashboard()
+        self.grabber = make_protocol(mode="grabber", dashboards=[self.dashboard])
+
+    def send_with_started_at(self, value_json):
+        payload = (
+            '{"type": "stdout", "message": "hi", "job_data": '
+            '{"ident": "abc", "url": "https://example.com/", "started_at": '
+            + value_json
+            + "}}"
+        )
+        self.grabber.onMessage(payload.encode(), False)
+
+    def test_string_started_at_is_ignored(self):
+        self.send_with_started_at('"garbage"')
+        self.dashboard.sendMessage.assert_not_called()
+
+    def test_numeric_string_started_at_is_ignored(self):
+        self.send_with_started_at('"1700000000"')
+        self.dashboard.sendMessage.assert_not_called()
+
+    def test_nan_started_at_is_ignored(self):
+        self.send_with_started_at("NaN")
+        self.dashboard.sendMessage.assert_not_called()
+
+    def test_boolean_started_at_is_ignored(self):
+        # bool is a subclass of int in Python, but parseFloat(true) is NaN in JS.
+        self.send_with_started_at("true")
+        self.dashboard.sendMessage.assert_not_called()
+
+    def test_infinite_started_at_is_ignored(self):
+        self.send_with_started_at("Infinity")
+        self.dashboard.sendMessage.assert_not_called()
+
+    def test_integer_and_float_started_at_are_forwarded(self):
+        self.send_with_started_at("1700000000")
+        self.send_with_started_at("1700000000.5")
+        self.assertEqual(len(sent_objects(self.dashboard)), 2)
+
+
+class MessageSizeLimitTests(unittest.TestCase):
+    """An unauthenticated client must not be able to make us buffer unlimited input."""
+
+    def test_factory_caps_incoming_message_size(self):
+        factory = server.GrabberServerFactory()
+        self.assertEqual(factory.maxMessagePayloadSize, server.MAX_MESSAGE_BYTES)
+
+    def test_option_is_copied_to_each_connection(self):
+        # autobahn copies these attributes from the factory in connection_made().
+        self.assertIn("maxMessagePayloadSize", server.GrabberServerProtocol.CONFIG_ATTRS)
+
+    def test_cap_is_positive_and_a_few_megabytes(self):
+        self.assertGreater(server.MAX_MESSAGE_BYTES, 0)
+        self.assertLessEqual(server.MAX_MESSAGE_BYTES, 16 * 1024 * 1024)
+
+
 if __name__ == "__main__":
     unittest.main()

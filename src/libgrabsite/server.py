@@ -6,6 +6,7 @@ txaio.use_asyncio()
 import os
 import sys
 import json
+import math
 import asyncio
 import logging
 from autobahn.asyncio.websocket import WebSocketServerFactory, WebSocketServerProtocol
@@ -24,7 +25,16 @@ GRABBER_MESSAGE_FIELDS = {
     "ignore": {"url": str, "pattern": str},
 }
 
-JOB_DATA_FIELDS = {"ident": str, "url": str, "started_at": (int, float, str)}
+JOB_DATA_FIELDS = {"ident": str, "url": str, "started_at": (int, float)}
+
+
+def _is_finite_number(value):
+    """True for a real finite number. bool is excluded: it is an int in Python only."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
 
 
 def _has_fields(obj, fields):
@@ -39,6 +49,10 @@ def _has_fields(obj, fields):
 # messages.  A dashboard that cannot keep up would otherwise make us buffer
 # without limit.
 MAX_DASHBOARD_BACKLOG = 1 << 20
+
+# Largest WebSocket message we accept. The server takes input from anyone who can
+# reach the port, and autobahn's default is no limit at all.
+MAX_MESSAGE_BYTES = 4 * 1024 * 1024
 
 
 class GrabberServerProtocol(WebSocketServerProtocol):
@@ -110,6 +124,13 @@ class GrabberServerProtocol(WebSocketServerProtocol):
                 "%s sent job_data with bad or missing %r; ignoring it",
                 self.peer,
                 missing,
+            )
+            return
+        # The dashboard turns started_at into a date, which fails for NaN or infinity.
+        if not _is_finite_number(job_data["started_at"]):
+            logger.warning(
+                "%s sent job_data with a started_at that is not a finite number; ignoring it",
+                self.peer,
             )
             return
         missing = _has_fields(obj, GRABBER_MESSAGE_FIELDS[type])
@@ -206,6 +227,7 @@ class GrabberServerFactory(WebSocketServerFactory):
     def __init__(self):
         super().__init__()
         self.clients = set()
+        self.setProtocolOptions(maxMessagePayloadSize=MAX_MESSAGE_BYTES)
 
 
 def main():
