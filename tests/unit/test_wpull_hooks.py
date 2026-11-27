@@ -788,7 +788,7 @@ class UpdateIgnoresTests(unittest.TestCase):
         self.addCleanup(wh.clear_file_caches)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        patcher = mock.patch.object(wh, "working_dir", self.tmp.name)
+        patcher = mock.patch.dict(os.environ, {"GRAB_SITE_WORKING_DIR": self.tmp.name})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.igsets = os.path.join(self.tmp.name, "igsets")
@@ -880,7 +880,7 @@ class StartUrlTests(unittest.TestCase):
         self.addCleanup(wh.clear_file_caches)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        patcher = mock.patch.object(wh, "working_dir", self.tmp.name)
+        patcher = mock.patch.dict(os.environ, {"GRAB_SITE_WORKING_DIR": self.tmp.name})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.dir = self.tmp.name

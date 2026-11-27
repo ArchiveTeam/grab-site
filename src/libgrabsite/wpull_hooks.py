@@ -24,11 +24,14 @@ import libgrabsite
 logger = logging.getLogger(__name__)
 
 
-working_dir = os.environ["GRAB_SITE_WORKING_DIR"]
+def working_dir():
+    # Read on every call rather than at import, so importing this module does
+    # not require the environment and tests can point it elsewhere.
+    return os.environ["GRAB_SITE_WORKING_DIR"]
 
 
 def cf(fname):
-    return os.path.join(working_dir, fname)
+    return os.path.join(working_dir(), fname)
 
 
 def split_url_lines(text):
@@ -533,7 +536,9 @@ class GrabSitePlugin(WpullPlugin):
 
         self._apply_if_changed("concurrency", apply)
 
-    stop_path = cf("stop")
+    @property
+    def stop_path(self):
+        return cf("stop")
 
     def should_stop(self):
         return path_exists_with_cache(self.stop_path)
@@ -541,19 +546,25 @@ class GrabSitePlugin(WpullPlugin):
     def should_ignore_url(self, url, record_info):
         return self.combined_ignore_regexp.search(url)
 
-    igoff_path = cf("igoff")
+    @property
+    def igoff_path(self):
+        return cf("igoff")
 
     def update_igoff(self):
         self.job_data["suppress_ignore_reports"] = path_exists_with_cache(
             self.igoff_path
         )
 
-    video_path = cf("video")
+    @property
+    def video_path(self):
+        return cf("video")
 
     def update_video(self):
         self.job_data["video"] = path_exists_with_cache(self.video_path)
 
-    scrape_path = cf("scrape")
+    @property
+    def scrape_path(self):
+        return cf("scrape")
 
     @swallow_exception
     def update_scrape(self):
@@ -787,7 +798,7 @@ class GrabSitePlugin(WpullPlugin):
             self.job_data["url"],
             code,
         )
-        logger.info("Output is in directory:\n%s", working_dir)
+        logger.info("Output is in directory:\n%s", working_dir())
         return code
 
     @hook(PluginFunctions.wait_time)

@@ -15,7 +15,6 @@ import tempfile
 import types
 
 _SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "src"))
-_WORKING_DIR = tempfile.mkdtemp(prefix="grabsite-unit-")
 
 
 def _available(name):
@@ -44,7 +43,6 @@ def install():
     if _SRC not in sys.path:
         sys.path.insert(0, _SRC)
 
-    os.environ.setdefault("GRAB_SITE_WORKING_DIR", _WORKING_DIR)
     os.environ.setdefault("DUPESPOTTER_ENABLED", "0")
 
     if not _available("click"):
