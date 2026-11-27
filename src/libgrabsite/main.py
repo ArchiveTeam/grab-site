@@ -15,6 +15,7 @@ import datetime
 import shlex
 import click
 import libgrabsite
+from libgrabsite.cli_common import print_version
 
 logger = logging.getLogger(__name__)
 
@@ -33,13 +34,6 @@ def configure_logging():
     err.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
     lib_logger.addHandler(out)
     lib_logger.addHandler(err)
-
-
-def print_version(ctx, param, value):
-    if not value or ctx.resilient_parsing:
-        return
-    click.echo(libgrabsite.__version__)
-    ctx.exit()
 
 
 def validate_delay(ctx, param, value):
