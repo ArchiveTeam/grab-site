@@ -4,7 +4,7 @@ import re
 
 _DIGITS = re.compile(r"[0-9]+")
 
-__version__ = "2.2.7"
+__version__ = "3.0.0"
 
 
 def parse_ports(value=None):
