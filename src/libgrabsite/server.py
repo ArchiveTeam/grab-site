@@ -6,6 +6,7 @@ txaio.use_asyncio()
 import os
 import sys
 import json
+import re
 import math
 import asyncio
 import logging
@@ -24,6 +25,14 @@ GRABBER_MESSAGE_FIELDS = {
     "stderr": {"message": str},
     "ignore": {"url": str, "pattern": str},
 }
+
+# Lines the dashboard uses to mark a crawl finished or failed. They are always
+# delivered, even to a dashboard that is over the backlog limit, or the crawl
+# would stay shown as running forever.
+FATAL_LINE_RE = re.compile(
+    r"^Finished grab \S+ \S+ with exit code |^CRITICAL (Sorry|Please report)"
+    r"|^ERROR Fatal exception|No space left on device|^Fatal Python error:"
+)
 
 JOB_DATA_FIELDS = {"ident": str, "url": str, "started_at": (int, float)}
 
@@ -174,10 +183,14 @@ class GrabberServerProtocol(WebSocketServerProtocol):
     def broadcast_to_dashboards(self, obj):
         # Encode once, then send the same bytes to every dashboard.
         payload = json.dumps(obj).encode("utf-8")
+        must_deliver = obj.get("type") in (
+            "stdout",
+            "stderr",
+        ) and bool(FATAL_LINE_RE.search(obj.get("message", "")))
         for client in self.factory.clients:
             if client.mode != "dashboard":
                 continue
-            if client.backlog() > MAX_DASHBOARD_BACKLOG:
+            if not must_deliver and client.backlog() > MAX_DASHBOARD_BACKLOG:
                 if not client.dropping:
                     logger.warning(
                         "%s is not keeping up; dropping messages until it catches up",

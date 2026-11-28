@@ -373,13 +373,16 @@ export class JobsRenderer {
 		s.mb.textContent = formatTenths.format(Number(job.bytes_downloaded) / (1024 * 1024));
 		s.responses.textContent = `${formatInt.format(total)} resp.`;
 		s.responses.title = responseSummary(job);
-		const duration = Date.now() / 1000 - parseFloat(job.started_at);
+		// Counters restart on resume, so measure from resumed_at when present. The
+		// clamp guards against clock skew between the grabber and this browser.
+		const since = parseFloat(job.resumed_at ?? job.started_at);
+		const duration = Math.max(Date.now() / 1000 - since, 1);
 		s.responsesPerSecond.textContent = (total / duration).toFixed(1);
 
-		if (job.items_queued && job.items_downloaded) {
+		if (job.items_queued != null && job.items_downloaded != null) {
 			const queued = parseInt(job.items_queued, 10);
 			const downloaded = parseInt(job.items_downloaded, 10);
-			s.queueLength.textContent = `${formatInt.format(queued - downloaded)} in q.`;
+			s.queueLength.textContent = `${formatInt.format(Math.max(queued - downloaded, 0))} in q.`;
 			s.queueLength.title = `${formatInt.format(queued)} queued\n${formatInt.format(downloaded)} downloaded`;
 		}
 

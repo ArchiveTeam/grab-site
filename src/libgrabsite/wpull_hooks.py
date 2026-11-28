@@ -1,3 +1,5 @@
+import contextlib
+import sqlite3
 import re
 import re2
 import os
@@ -494,6 +496,29 @@ class GrabSitePlugin(WpullPlugin):
         except Exception as e:
             self.real_stderr_write((str(e) + "\n").encode("utf-8"))
 
+    def count_pending_urls(self):
+        """URLs left to do in wpull.db when resuming; 0 for a new crawl."""
+        path = cf("wpull.db")
+        if not os.path.isfile(path):
+            return 0
+        uri = "file:{}?mode=ro".format(urllib.parse.quote(os.path.abspath(path)))
+        try:
+            with contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
+                try:
+                    row = conn.execute(
+                        "SELECT COUNT(*) FROM queued_urls "
+                        "WHERE status IN ('todo', 'in_progress')"
+                    ).fetchone()
+                except sqlite3.OperationalError:
+                    row = conn.execute(
+                        "SELECT COUNT(*) FROM urls "
+                        "WHERE status IN ('todo', 'in_progress')"
+                    ).fetchone()
+            return int(row[0])
+        except Exception:
+            logger.warning("Could not count pending URLs in wpull.db", exc_info=True)
+            return 0
+
     def init_job_data(self):
         with open(cf("id"), encoding="utf-8") as f:
             ident = f.read().strip()
@@ -503,13 +528,17 @@ class GrabSitePlugin(WpullPlugin):
             "ident": ident,
             "url": start_url,
             "started_at": os.stat(cf("start_url")).st_mtime,
+            # The counters below start at 0 in every process, so rates are
+            # measured from here rather than from started_at.
+            "resumed_at": time.time(),
             "max_content_length": -1,
             "suppress_ignore_reports": True,
             "video": True,
             "scrape": True,
             "concurrency": 2,
             "bytes_downloaded": 0,
-            "items_queued": 0,
+            # URLs restored from wpull.db are dequeued without a queued_url event.
+            "items_queued": self.count_pending_urls(),
             "items_downloaded": 0,
             "delay_min": 0,
             "delay_max": 0,

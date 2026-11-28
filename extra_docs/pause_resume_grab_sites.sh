@@ -13,7 +13,13 @@ CHECK_INTERVAL_SEC=60
 paused=0
 
 while true; do
-	left=$(df "$PARTITION" | grep / | sed -r 's/ +/ /g' | cut -f 4 -d ' ')
+	# -P keeps each filesystem on one line, even with long device names.
+	left=$(df -Pk "$PARTITION" | awk 'NR==2 {print $4}')
+	if ! [[ $left =~ ^[0-9]+$ ]]; then
+		echo "Could not read free space for $PARTITION; skipping this check"
+		sleep "$CHECK_INTERVAL_SEC"
+		continue
+	fi
 	if [[ $paused = 1 ]] && (( left >= $LOW_DISK_KB )); then
 		echo "Disk OK, resuming all grab-sites"
 		paused=0
