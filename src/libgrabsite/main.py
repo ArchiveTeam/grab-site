@@ -439,6 +439,7 @@ def _find_wpull():
 @click.option(
     "--max-content-length",
     default=-1,
+    type=click.IntRange(min=-1),
     metavar="N",
     help="Skip the download of any response that claims a Content-Length "
     "larger than N (default: -1, don't skip anything).",
@@ -658,6 +659,19 @@ def main(
     input_file_is_remote = bool(input_file) and bool(
         re.match("^(ftp|https?)://", input_file)
     )
+    # Check local files before anything is created, so a bad path doesn't leave
+    # a half-made DIR behind (which a re-run would then refuse to use).
+    if import_ignores is not None and not os.path.isfile(import_ignores):
+        logger.error("--import-ignores %r is not a file", import_ignores)
+        sys.exit(1)
+    if (
+        not resume
+        and input_file
+        and not input_file_is_remote
+        and not os.path.isfile(input_file)
+    ):
+        logger.error("--input-file %r is not a file", input_file)
+        sys.exit(1)
     if not resume:
         for url in start_url:
             if not is_http_url(url):

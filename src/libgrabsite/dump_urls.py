@@ -1,4 +1,7 @@
 import contextlib
+import os
+import sys
+import urllib.parse
 import click
 import sqlite3
 
@@ -26,7 +29,11 @@ def main(wpull_db_file, status):
 
     STATUS is one of "done", "error", "in_progress", "skipped", or "todo".
     """
-    with contextlib.closing(sqlite3.connect(wpull_db_file)) as conn:
+    if not os.path.isfile(wpull_db_file):
+        sys.exit(f"No such file: {wpull_db_file}")
+    # Read-only, so sqlite3 can't create an empty file for a mistyped path.
+    uri = "file:{}?mode=ro".format(urllib.parse.quote(os.path.abspath(wpull_db_file)))
+    with contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
         c = conn.cursor()
 
         # Only the schema probe is guarded: a missing table raises here.

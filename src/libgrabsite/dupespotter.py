@@ -239,7 +239,7 @@ def compare_bodies(body1, body2, url1, url2):
     ):
         if "\n" not in line:
             line += "\n"
-        sys.stdout.buffer.write(line.encode("utf-8"))
+        sys.stdout.write(line)
 
 
 def compare_unprocessed_bodies(up_body1, up_body2, url1, url2):
@@ -267,9 +267,12 @@ def main():
             sys.stdout.buffer.write(get_body(sys.argv[1]))
         elif len(sys.argv) == 3:
             url1, url2 = sys.argv[1], sys.argv[2]
+            # One output path: print() and the diff share the text layer.
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
             compare_unprocessed_bodies(get_body(url1), get_body(url2), url1, url2)
         else:
-            assert 0, sys.argv
+            print(f"usage: {os.path.basename(sys.argv[0])} URL [URL2]", file=sys.stderr)
+            sys.exit(2)
     except RuntimeError as e:
         sys.exit(str(e))
 

@@ -555,6 +555,8 @@ class GrabSitePlugin(WpullPlugin):
         def apply(fname):
             with open(fname, "r", encoding="utf-8") as f:
                 limit = int(f.read().strip())
+            if limit < -1:
+                raise ValueError(f"max_content_length must be >= -1, got {limit}")
             self.job_data["max_content_length"] = limit
             logger.info("Max content length set to %s", limit)
 
