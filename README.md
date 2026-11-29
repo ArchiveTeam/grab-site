@@ -35,7 +35,8 @@ please [file an issue](https://github.com/ArchiveTeam/grab-site/issues) - thank 
 The installation methods below are the only ones supported in our GitHub issues.
 Please do not modify the installation steps unless you really know what you're
 doing, with both Python packaging and your operating system. grab-site runs
-on a specific version of Python (3.12 or newer) and with specific dependency versions.
+on a specific version of Python (3.12, 3.13 or 3.14) and with specific dependency versions.
+Python 3.15 is not supported yet because there is no pre-built wheel for `google-re2` for Python 3.15.
 
 **Contents**
 
@@ -66,7 +67,8 @@ on a specific version of Python (3.12 or newer) and with specific dependency ver
 Install on Ubuntu 24.04 or newer, Debian 13 (trixie) or newer
 ---
 
-grab-site requires Python 3.12 or newer. Ubuntu 24.04 ships Python 3.12 and
+grab-site requires Python 3.12, 3.13 or 3.14. Python 3.15 is not supported yet
+because there is no pre-built wheel for `google-re2` for Python 3.15. Ubuntu 24.04 ships Python 3.12 and
 Debian 13 ships Python 3.13, so the system Python is used directly.
 
 1.	On Debian, use `su` to become root if `sudo` is not configured to give you access.
