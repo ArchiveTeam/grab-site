@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>grab-site dashboard</title>
+<link rel="stylesheet" href="dashboard/dashboard.css">
+</head>
+<body>
+<div id="context-menu" popover="auto"></div>
+<header class="toolbar">
+	<div class="brand">
+		<h1>grab-site</h1>
+		<span class="crawl-count" id="num-crawls">0 crawls</span>
+	</div>
+	<div class="filter">
+		<label for="filter-box">Show</label>
+		<input id="filter-box" type="search" placeholder="URL regular expression" aria-label="Filter crawls by URL regular expression" aria-invalid="false">
+		<button type="button" class="btn" data-filter="">All</button>
+		<button type="button" class="btn" data-filter="^$">None</button>
+	</div>
+	<div class="actions">
+		<button type="button" class="btn" data-action="align" aria-pressed="false">Align!</button>
+		<button type="button" class="btn" data-action="help" aria-expanded="false" aria-controls="help">Help!</button>
+		<button type="button" class="btn" data-action="theme">Theme: auto</button>
+	</div>
+</header>
+<main class="page">
+	<section id="critical-info">
+		<noscript>Needs JavaScript and WebSocket</noscript>
+		<section id="help" hidden>
+			<p>This page shows all of the crawls that are being reported to this server by your grab-site processes.</p>
+			<p>To pause scrolling, move your mouse inside a log window.</p>
+			<p>To show just one crawl, click anywhere on its stats line.</p>
+			<p>To clear all finished crawls, reload the page.</p>
+			<p>Keyboard shortcuts:</p>
+			<ul>
+				<li><kbd>j</kbd> - show next crawl window</li>
+				<li><kbd>k</kbd> - show previous crawl window</li>
+				<li><kbd>a</kbd> - show all crawl windows</li>
+				<li><kbd>n</kbd> - hide all crawl windows</li>
+				<li><kbd>f</kbd> - move focus to filter box</li>
+				<li><kbd>v</kbd> - open the start URL of the first-shown crawl window</li>
+				<li><kbd>?</kbd> - show/hide help text</li>
+			</ul>
+			<p>
+				The color coding for the crawl stats line is:
+				in progress,
+				<span class="job-info-done">finished normally</span>,
+				<span class="job-info-aborted">finished with abort</span>,
+				<span class="job-info-fatal">finished with fatal exception</span>.
+			</p>
+			<p>Mouse over the crawl start date or the response count for additional information.</p>
+			<p>If your adblocker is enabled for this domain, you will see slower performance, and some URLs will not be displayed.</p>
+			<p>A custom context menu is shown when right-clicking URLs in the log windows below.  It can be disabled by adding <kbd><span class="url-q-or-amp">?</span>contextMenu=0</kbd> to the dashboard URL.</p>
+			<p>For easier text selection in the log windows, add <kbd><span class="url-q-or-amp">?</span>moreDom=1</kbd> to the dashboard URL.  (This uses ~25% more memory.)</p>
+			<p><a href="https://ludios.org/grab-site/" target="_blank" rel="noopener noreferrer">grab-site source code</a>.</p>
+		</section>
+	</section>
+	<div id="traffic"></div>
+	<div id="logs"></div>
+</main>
+<script type="module" src="dashboard/app.js"></script>
+</body>
+</html>

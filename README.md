@@ -35,15 +35,17 @@ please [file an issue](https://github.com/ArchiveTeam/grab-site/issues) - thank 
 The installation methods below are the only ones supported in our GitHub issues.
 Please do not modify the installation steps unless you really know what you're
 doing, with both Python packaging and your operating system. grab-site runs
-on a specific version of Python (3.7 or 3.8) and with specific dependency versions.
+on a specific version of Python (3.12, 3.13 or 3.14) and with specific dependency versions.
+Python 3.15 is not supported yet because there is no pre-built wheel for `google-re2` for Python 3.15.
 
 **Contents**
 
-- [Install on Ubuntu 18.04, 20.04, 22.04, Debian 10 (buster), Debian 11 (bullseye)](#install-on-ubuntu-1804-2004-2204-debian-10-buster-debian-11-bullseye)
+- [Install on Ubuntu 24.04 or newer, Debian 13 (trixie) or newer](#install-on-ubuntu-2404-or-newer-debian-13-trixie-or-newer)
 - [Install on NixOS](#install-on-nixos)
-- [Install on another distribution lacking Python 3.7.x or 3.8.x](#install-on-another-distribution-lacking-python-37x-or-38x)
+- [Install on another distribution lacking Python 3.12](#install-on-another-distribution-lacking-python-312)
+- [Run with Docker](#run-with-docker)
 - [Install on macOS](#install-on-macos)
-- [Install on Windows 10 (experimental)](#install-on-windows-10-experimental)
+- [Install on Windows 10 (WSL only)](#install-on-windows-10-wsl-only)
 - [Upgrade an existing install](#upgrade-an-existing-install)
 - [Usage](#usage)
   - [`grab-site` options, ordered by importance](#grab-site-options-ordered-by-importance)
@@ -62,8 +64,12 @@ on a specific version of Python (3.7 or 3.8) and with specific dependency versio
 
 
 
-Install on Ubuntu 18.04, 20.04, 22.04, Debian 10 (buster), Debian 11 (bullseye)
+Install on Ubuntu 24.04 or newer, Debian 13 (trixie) or newer
 ---
+
+grab-site requires Python 3.12, 3.13 or 3.14. Python 3.15 is not supported yet
+because there is no pre-built wheel for `google-re2` for Python 3.15. Ubuntu 24.04 ships Python 3.12 and
+Debian 13 ships Python 3.13, so the system Python is used directly.
 
 1.	On Debian, use `su` to become root if `sudo` is not configured to give you access.
 
@@ -72,23 +78,28 @@ Install on Ubuntu 18.04, 20.04, 22.04, Debian 10 (buster), Debian 11 (bullseye)
 	sudo apt-get install --no-install-recommends \
 	    wget ca-certificates git build-essential libssl-dev zlib1g-dev \
 	    libbz2-dev libreadline-dev libsqlite3-dev libffi-dev libxml2-dev \
-	    libxslt1-dev libre2-dev pkg-config
+	    libxslt1-dev libre2-dev pkg-config python3 python3-dev python3-venv
 	```
-
-	If you see `Unable to locate package`, run the two commands again.
 
 2.	As a **non-root** user:
 
 	```
-	wget https://raw.githubusercontent.com/pyenv/pyenv-installer/master/bin/pyenv-installer
-	chmod +x pyenv-installer
-	./pyenv-installer
-	~/.pyenv/bin/pyenv install 3.8.15
-	~/.pyenv/versions/3.8.15/bin/python -m venv ~/gs-venv
+	python3 -m venv ~/gs-venv
 	~/gs-venv/bin/pip install --no-binary lxml --upgrade git+https://github.com/ArchiveTeam/grab-site
 	```
 
-	`--no-binary lxml` is necessary for the html5-parser build.
+	**Why lxml is built from source:** lxml has pre-built wheels on PyPI, but
+	grab-site's html5-parser dependency is compiled against the system libxml2 and
+	calls it directly. lxml must be built against that same libxml2, not against
+	the copy bundled in its wheel. `--no-binary lxml` forces that source build.
+
+	The source build needs the libxml2 and libxslt development packages (installed
+	in step 1) and `pkg-config`. If the build fails, check that
+	`pkg-config --modversion libxml-2.0` and `pkg-config --modversion libxslt`
+	both print a version.
+
+	The same applies to the uv install below (`--no-binary-package lxml`) and to the
+	macOS sections, which set `PKG_CONFIG_PATH` to Homebrew's libxml2.
 
 3.	Add this to your `~/.bashrc` or `~/.zshrc`:
 
@@ -97,6 +108,23 @@ Install on Ubuntu 18.04, 20.04, 22.04, Debian 10 (buster), Debian 11 (bullseye)
 	```
 
 	and then restart your shell (e.g. by opening a new terminal tab/window).
+
+
+Alternatively, install with [uv](https://docs.astral.sh/uv/) instead of steps 2 and 3.
+As a **non-root** user:
+
+```
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+Then restart your shell (so `uv` is on your `PATH`) and run:
+
+```
+uv tool install --python=3.12 --no-binary-package lxml git+https://github.com/ArchiveTeam/grab-site/
+```
+
+`uv tool install` puts the `grab-site` commands in `~/.local/bin`, which the uv
+installer adds to your `PATH`.
 
 
 Install on NixOS
@@ -115,13 +143,63 @@ nix profile install nixpkgs/release-22.11#grab-site
 ```
 
 
-Install on another distribution lacking Python 3.7.x or 3.8.x
+Install on another distribution lacking Python 3.12
 ---
 
 After installing [uv](https://docs.astral.sh/uv/), you can run
 ```
-uv tool install --python=3.8 --no-binary-package lxml git+https://github.com/ArchiveTeam/grab-site/
+uv tool install --python=3.12 --no-binary-package lxml git+https://github.com/ArchiveTeam/grab-site/
 ```
+
+
+Run with Docker
+---
+
+A prebuilt image is published to the GitHub Container Registry
+(`ghcr.io/archiveteam/grab-site`) from the `master` branch; version tags are
+published too.  It runs on Python 3.14 and includes `grab-site`, `gs-server` and
+`gs-dump-urls`.
+
+Crawl output goes in the container's `/data` directory, so mount a host
+directory there.  The container runs as UID 1000, so make sure that user can
+write to it:
+
+```
+mkdir -p crawls
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD/crawls:/data" \
+    ghcr.io/archiveteam/grab-site https://example.com/
+```
+
+The image's entrypoint is `grab-site`, so any `grab-site` option can follow the
+image name (see [Usage](#usage)).
+
+To use the dashboard, start `gs-server` in its own container and point the
+crawls at it with `GRAB_SITE_HOST`:
+
+```
+docker network create grab-site
+docker run -d --name gs-server --network grab-site -p 29000:29000 \
+    --entrypoint gs-server ghcr.io/archiveteam/grab-site
+docker run --rm --network grab-site -e GRAB_SITE_HOST=gs-server \
+    -u "$(id -u):$(id -g)" -v "$PWD/crawls:/data" \
+    ghcr.io/archiveteam/grab-site https://example.com/
+```
+
+Then open <http://127.0.0.1:29000/>.  `gs-server` listens on all interfaces
+inside the container; use `-p 127.0.0.1:29000:29000` to keep the dashboard
+reachable only from your own machine.
+
+To build the image yourself:
+
+```
+docker build -t grab-site .
+```
+
+To change ignores or the delay of a running crawl, edit the files in that crawl's
+directory under `crawls/` on the host, as described in
+[Changing ignores during the crawl](#changing-ignores-during-the-crawl).  To
+stop a crawl gracefully, run it with `-it` and press ctrl-c.  `docker stop`
+sends SIGTERM, which stops the crawl immediately instead.
 
 
 Install on macOS
@@ -147,8 +225,8 @@ For M1 Macs, use the next section instead of this one.
 
 	```
 	brew update
-	brew install python@3.8 libxslt re2 pkg-config
-	/usr/local/opt/python@3.8/bin/python3 -m venv ~/gs-venv
+	brew install python@3.12 libxslt re2 pkg-config
+	/usr/local/opt/python@3.12/bin/python3 -m venv ~/gs-venv
 	PKG_CONFIG_PATH="/usr/local/opt/libxml2/lib/pkgconfig" ~/gs-venv/bin/pip install --no-binary lxml --upgrade git+https://github.com/ArchiveTeam/grab-site
 	```
 
@@ -170,8 +248,8 @@ For M1 Macs, use the next section instead of this one.
 
 	```
 	brew update
-	brew install python@3.8 libxslt re2 pkg-config
-	/opt/homebrew/opt/python@3.8/bin/python3 -m venv ~/gs-venv
+	brew install python@3.12 libxslt re2 pkg-config
+	/opt/homebrew/opt/python@3.12/bin/python3 -m venv ~/gs-venv
 	PKG_CONFIG_PATH="/opt/homebrew/opt/libxml2/lib/pkgconfig" ~/gs-venv/bin/pip install --no-binary lxml --upgrade git+https://github.com/ArchiveTeam/grab-site
 	```
 
@@ -185,8 +263,22 @@ For M1 Macs, use the next section instead of this one.
 
 
 
-Install on Windows 10 (experimental)
+Install on Windows 10 (WSL only)
 ---
+
+Native Windows (outside WSL) is not supported. grab-site is only developed and
+tested on Linux and macOS. It relies on POSIX signals for stopping and pausing
+crawls, and the sample pause/resume script in `extra_docs/` is bash. The
+steps below install a Linux environment inside Windows with WSL.
+
+**How lxml affects native Windows:** pre-built lxml wheels exist for Windows, but
+html5-parser has to be compiled against a libxml2 installed on the machine, and lxml
+has to match it. html5-parser's build script (`unix_build.py`) has a Windows branch,
+but it still looks up libxml2 through `pkg-config` unless the `LIBXML_INCLUDE_DIRS`
+and `LIBXML_LIB_DIRS` environment variables are set. That means a native Windows install
+needs a libxml2 development build and a matching lxml source build, configured by hand.
+The WSL steps below avoid this, because the Linux instructions with `pkg-config` apply
+unchanged. Native Windows has not been tested this way.
 
 On Windows 10 Fall Creators Update (1703) or newer:
 
@@ -204,7 +296,7 @@ On Windows 10 Fall Creators Update (1703) or newer:
 
 7. Wait for install and create a user when prompted.
 
-8. Follow the [Ubuntu 18.04, 20.04, 22.04, Debian 10 (buster), Debian 11 (bullseye)](#install-on-ubuntu-1804-2004-2204-debian-10-buster-debian-11-bullseye) steps.
+8. Follow the [Ubuntu 24.04 or newer, Debian 13 (trixie) or newer](#install-on-ubuntu-2404-or-newer-debian-13-trixie-or-newer) steps.
 
 
 
@@ -230,9 +322,10 @@ gs-server
 
 and point your browser to http://127.0.0.1:29000/
 
-Note: gs-server listens on all interfaces by default, so you can reach the
-dashboard by a non-localhost IP as well, e.g. a LAN or WAN IP.  (Sub-note:
-no code execution capabilities are exposed on any interface.)
+Note: gs-server listens only on 127.0.0.1 by default.  To reach the dashboard
+from another machine, e.g. over a LAN, start it with
+`GRAB_SITE_INTERFACE=0.0.0.0 gs-server`.  The dashboard has no authentication,
+so anyone who can reach the port can add events to it.
 
 Then, start as many crawls as you want with:
 
@@ -305,6 +398,13 @@ Options can come before or after the URL.
 	for sites that are directory listings, because they frequently trigger false
 	positives.
 
+	The dupespotter keeps its digests in `DIR/dupes_db`, an LMDB database that
+	is opened without fsync (`sync=False`, `metasync=False`) for speed.  After a
+	hard crash of the machine (power loss, kernel panic; killing the process is
+	fine) that database may be corrupt, which would also stop `--resume` from continuing the crawl.  If
+	that happens, delete `DIR/dupes_db` and resume; the crawl then starts
+	deduplicating from scratch.
+
 *	`--concurrency=N`: Use `N` connections to fetch in parallel (default: 2).
 	Can be changed during the crawl by editing the `DIR/concurrency` file.
 
@@ -327,8 +427,16 @@ Options can come before or after the URL.
 
 *	`--id=ID`: Use id `ID` for the crawl instead of a random 128-bit id. This must be unique for every crawl.
 
-*	`--dir=DIR`: Put control files, temporary files, and unfinished WARCs in `DIR`
+*	`--dir=DIR`: Put control files, temporary files, and unfinished WARCs in `DIR`,
+	which must not exist yet or must be empty; use `--resume` to continue a crawl in it
 	(default: a directory name based on the URL, date, and first 8 characters of the id).
+
+*	`--resume`: resume an interrupted crawl in the existing directory given by
+	`--dir`. The URL queue, control files (ignores, delay, etc.) and WARC progress
+	are reused, and `START_URL`/`--input-file`/`--id` are read from the directory
+	(do not pass them). Options that are not stored in the directory (`--level`,
+	`--ua`, `--wpull-args`, `--warc-max-size`, ...) must be repeated. New WARC
+	segments are written alongside the existing ones.
 
 *	`--finished-warc-dir=FINISHED_WARC_DIR`: absolute path to a directory into
 	which finished `.warc.gz` and `.cdx` files will be moved.
@@ -360,6 +468,26 @@ Options can come before or after the URL.
 *	`--debug`: print a lot of debug information.
 
 *	`--help`: print help text.
+
+### Resuming an interrupted crawl
+
+If a crawl was interrupted (machine reboot, killed process, crash), continue it
+with `--resume` and the same `--dir` it was started with:
+
+```
+grab-site --dir=/path/to/DIR --resume
+```
+
+Resuming reuses the crawl's URL queue (`DIR/wpull.db`), so URLs that were
+already fetched are not fetched again and URLs that were in flight are retried.
+New WARC segments are written next to the existing ones, and control files such
+as `ignores` and `delay` are kept as you last edited them.
+
+`START_URL`, `--input-file` and `--id` are read from `DIR`, so do not pass them.
+Options that are not stored in `DIR` (`--level`, `--page-requisites-level`,
+`--ua`, `--warc-max-size`, `--wpull-args`, `--finished-warc-dir`, ...) must be
+repeated if you used non-default values.  Crawls started before `--resume`
+existed can be resumed too, as long as `DIR` still has its `wpull.db` and a `.cdx` file.
 
 ### Warnings
 
@@ -576,13 +704,14 @@ Advanced `gs-server` options
 ---
 These environmental variables control what `gs-server` listens on:
 
-*	`GRAB_SITE_INTERFACE` (default `0.0.0.0`)
-*	`GRAB_SITE_PORT` (default `29000`)
+*	`GRAB_SITE_INTERFACE` (default `127.0.0.1`; the Docker image sets `0.0.0.0`).  The dashboard has no authentication, so only expose it on a network you trust.
+*	`GRAB_SITE_PORT` (default `29000`).  May be a comma-separated list of ports to listen on.
 
 These environmental variables control which server each `grab-site` process connects to:
 
 *	`GRAB_SITE_HOST` (default `127.0.0.1`)
-*	`GRAB_SITE_PORT` (default `29000`)
+*	`GRAB_SITE_PORT` (default `29000`).  If it is a comma-separated list such as
+	`29000,29001`, `grab-site` connects to the first port.
 
 
 
