@@ -44,7 +44,7 @@ on a specific version of Python (3.12 or newer) and with specific dependency ver
 - [Install on another distribution lacking Python 3.12](#install-on-another-distribution-lacking-python-312)
 - [Run with Docker](#run-with-docker)
 - [Install on macOS](#install-on-macos)
-- [Install on Windows 10 (experimental)](#install-on-windows-10-experimental)
+- [Install on Windows 10 (WSL only)](#install-on-windows-10-wsl-only)
 - [Upgrade an existing install](#upgrade-an-existing-install)
 - [Usage](#usage)
   - [`grab-site` options, ordered by importance](#grab-site-options-ordered-by-importance)
@@ -86,7 +86,18 @@ Debian 13 ships Python 3.13, so the system Python is used directly.
 	~/gs-venv/bin/pip install --no-binary lxml --upgrade git+https://github.com/ArchiveTeam/grab-site
 	```
 
-	`--no-binary lxml` is necessary for the html5-parser build.
+	**Why lxml is built from source:** lxml has pre-built wheels on PyPI, but
+	grab-site's html5-parser dependency is compiled against the system libxml2 and
+	calls it directly. lxml must be built against that same libxml2, not against
+	the copy bundled in its wheel. `--no-binary lxml` forces that source build.
+
+	The source build needs the libxml2 and libxslt development packages (installed
+	in step 1) and `pkg-config`. If the build fails, check that
+	`pkg-config --modversion libxml-2.0` and `pkg-config --modversion libxslt`
+	both print a version.
+
+	The same applies to the uv install below (`--no-binary-package lxml`) and to the
+	macOS sections, which set `PKG_CONFIG_PATH` to Homebrew's libxml2.
 
 3.	Add this to your `~/.bashrc` or `~/.zshrc`:
 
@@ -250,8 +261,22 @@ For M1 Macs, use the next section instead of this one.
 
 
 
-Install on Windows 10 (experimental)
+Install on Windows 10 (WSL only)
 ---
+
+Native Windows (outside WSL) is not supported. grab-site is only developed and
+tested on Linux and macOS. It relies on POSIX signals for stopping and pausing
+crawls, and the sample pause/resume script in `extra_docs/` is bash. The
+steps below install a Linux environment inside Windows with WSL.
+
+**How lxml affects native Windows:** pre-built lxml wheels exist for Windows, but
+html5-parser has to be compiled against a libxml2 installed on the machine, and lxml
+has to match it. html5-parser's build script (`unix_build.py`) has a Windows branch,
+but it still looks up libxml2 through `pkg-config` unless the `LIBXML_INCLUDE_DIRS`
+and `LIBXML_LIB_DIRS` environment variables are set. That means a native Windows install
+needs a libxml2 development build and a matching lxml source build, configured by hand.
+The WSL steps below avoid this, because the Linux instructions with `pkg-config` apply
+unchanged. Native Windows has not been tested this way.
 
 On Windows 10 Fall Creators Update (1703) or newer:
 
