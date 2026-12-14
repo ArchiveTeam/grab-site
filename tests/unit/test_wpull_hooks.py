@@ -1,5 +1,8 @@
 import collections
+import io
+import logging
 import os
+import sys
 import tempfile
 import re
 import types
@@ -1029,6 +1032,40 @@ class IgnoreLineCommentTests(unittest.TestCase):
 
     def test_indented_pattern_is_still_a_pattern(self):
         self.assertTrue(wh.include_ignore_line("  \\.jpg$"))
+
+
+class DashboardStartupTests(unittest.TestCase):
+    def test_startup_log_reaches_dashboard_without_stdio_error(self):
+        plugin = wh.GrabSitePlugin()
+        plugin.app_session = None
+        plugin.job_data = {"ident": "test", "url": "http://a.test/"}
+        logger = logging.Logger(wh.logger.name, logging.INFO)
+        with (
+            io.TextIOWrapper(io.BytesIO()) as stdout,
+            io.TextIOWrapper(io.BytesIO()) as stderr,
+            mock.patch.object(sys, "stdout", stdout),
+            mock.patch.object(sys, "stderr", stderr),
+            mock.patch.object(wh, "logger", logger),
+            mock.patch.object(wh.asyncio, "get_running_loop"),
+            mock.patch.object(wh.dashboard_client, "sender", new=mock.Mock()),
+            mock.patch.object(wh.wpull_tweaks, "activate"),
+            mock.patch.object(wh, "read_start_urls", return_value=[]),
+            mock.patch.multiple(
+                plugin,
+                init_job_data=mock.DEFAULT,
+                add_signal_handlers=mock.DEFAULT,
+                setup_watchers=mock.DEFAULT,
+                open_skip_logs=mock.DEFAULT,
+                update_ignores=mock.DEFAULT,
+            ),
+        ):
+            logger.addHandler(logging.StreamHandler(stdout))
+            plugin.activate()
+
+            self.assertEqual(stderr.buffer.getvalue(), b"")
+            event = plugin.ws_queue.get_nowait()
+            self.assertEqual(event["type"], "stdout")
+            self.assertEqual(event["message"], "Starting crawl test of http://a.test/\n")
 
 
 class PutWsQueueDropTests(unittest.TestCase):
