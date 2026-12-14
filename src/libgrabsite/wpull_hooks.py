@@ -383,13 +383,13 @@ class GrabSitePlugin(WpullPlugin):
     def activate(self):
         wpull_tweaks.activate(self.app_session)
         self.loop = asyncio.get_running_loop()
+        self.init_job_data()
+        self.init_ws()
         self.enable_stdio_capture()
         self.add_signal_handlers()
-        self.init_job_data()
         logger.info(
             "Starting crawl %s of %s", self.job_data["ident"], self.job_data["url"]
         )
-        self.init_ws()
         self.setup_watchers()
         self.all_start_urls = set(read_start_urls())
         self.all_start_netlocs = start_netlocs(self.all_start_urls)
